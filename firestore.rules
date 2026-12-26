@@ -1,0 +1,21 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 여행은 한 번만 만들 수 있다. 만들고 나면 이 표시가 남는다.
+    match /config/claimed {
+      allow get: if true;
+      allow create: if request.resource.data.keys().hasOnly(['v']) && request.resource.data.v == true;
+    }
+    // key는 여행 암호로 계산한 64자 값이다. 암호를 모르면 주소를 알 수 없고, 목록 조회도 막혀 있다.
+    match /trips/{key} {
+      allow get: if key.size() == 64;
+      allow create: if key.size() == 64
+        && !exists(/databases/$(database)/documents/config/claimed)
+        && existsAfter(/databases/$(database)/documents/config/claimed);
+      allow update: if key.size() == 64;
+      match /items/{id} {
+        allow read, write: if key.size() == 64 && exists(/databases/$(database)/documents/trips/$(key));
+      }
+    }
+  }
+}
