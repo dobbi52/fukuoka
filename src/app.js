@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=10', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=11', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -244,14 +244,25 @@ function bar() { const off = !navigator.onLine; $('#net').hidden = !(off && trip
 let F = null;
 function form(o) {
   F = o; const v = o.val || {};
-  $('#dlg').innerHTML = `<form><h2>${o.title}</h2>${o.fields.map(f => {
+  $('#dlg').innerHTML = `<form><h2 tabindex="-1" autofocus>${o.title}</h2>${o.fields.map(f => {
     const id = 'f_' + f.k, x = v[f.k] ?? f.def ?? '';
     if (f.t === 'pick' || f.t === 'multi') return `<fieldset><legend>${f.l}</legend><div class="opts">${f.o.map(([k, t]) => `<label><input type="${f.t === 'multi' ? 'checkbox' : 'radio'}" name="${f.k}" value="${esc(k)}" ${(f.t === 'multi' ? x.includes(k) : String(x) === String(k)) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
     return `<label class="fl" for="${id}">${f.l}</label><input id="${id}" name="${f.k}" type="${f.t || 'text'}" ${f.t === 'number' ? 'inputmode="decimal" step="any" min="0"' : 'maxlength="300"'} value="${esc(x)}" placeholder="${esc(f.p || '')}" ${f.r ? 'required' : ''} autocomplete="off">`;
   }).join('')}<p class="err" role="alert"></p><button class="yel" type="submit">${o.ok || '저장'}</button>${o.extra ? `<button class="sec" type="button" data-f="extra">${o.extra[0]}</button>` : ''}${o.del ? `<button class="red" type="button" data-f="del">지우기</button>` : ''}<button class="sec" type="button" data-f="x">닫기</button></form>`;
-  $('#dlg').showModal();
+  lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0;
 }
-const close = () => { $('#dlg').close(); F = null; };
+const close = () => { $('#dlg').close(); unlock(); F = null; };
+// 창이 열려 있는 동안 뒤 화면을 그 자리에 고정한다 (아이폰은 overflow만으로 막히지 않는다).
+let lockY = null;
+function lock() { if (lockY !== null) return; lockY = scrollY; Object.assign(document.body.style, { position: 'fixed', top: -lockY + 'px', left: 0, right: 0 }); }
+function unlock() { if (lockY === null) return; const y = lockY; lockY = null; document.body.removeAttribute('style'); scrollTo(0, y); }
+$('#dlg').addEventListener('close', () => { if (!$('#dlg').open) unlock(); });
+// 창을 키보드를 뺀 보이는 공간에 맞춘다.
+const vv = window.visualViewport;
+function fit() { if (!vv || vv.scale > 1.01) return; const d = $('#dlg').style; d.setProperty('--vh', vv.height + 'px'); d.setProperty('--kb', Math.max(0, innerHeight - vv.height - vv.offsetTop) + 'px'); }
+vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
+// 창 바깥(어두운 부분)을 끌거나, 스크롤할 것이 없는 창을 끌 때 뒤가 딸려 오지 않게 한다.
+$('#dlg').addEventListener('touchmove', e => { const d = $('#dlg'); if (e.touches.length === 1 && (!e.target.closest('form') || d.scrollHeight <= d.clientHeight + 1) && e.target.type !== 'range') e.preventDefault(); }, { passive: false });
 $('#dlg').addEventListener('submit', e => {
   e.preventDefault(); const d = new FormData(e.target), r = {};
   for (const f of F.fields) { r[f.k] = f.t === 'multi' ? d.getAll(f.k) : String(d.get(f.k) ?? '').trim(); if (f.t === 'number') r[f.k] = Number(r[f.k]); if (f.r && f.t !== 'number' && !r[f.k].length) return bad(f.l + ' 칸을 채워주세요.'); if (f.t === 'number' && !(r[f.k] > 0)) return bad(f.l + ' 칸에 0보다 큰 수를 넣어주세요.'); }

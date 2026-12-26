@@ -64,7 +64,7 @@ button,a,.ck label,.opts span{-webkit-tap-highlight-color:transparent}
 .go .tr:nth-child(2)>*,.go .tr:nth-child(2):before{animation-delay:.06s}.go .tr:nth-child(3)>*,.go .tr:nth-child(3):before{animation-delay:.12s}.go .tr:nth-child(4)>*,.go .tr:nth-child(4):before{animation-delay:.18s}.go .tr:nth-child(n+5)>*,.go .tr:nth-child(n+5):before{animation-delay:.24s}
 .go.dr .days [aria-pressed=true],.go.dl .days [aria-pressed=true],button.pop{animation:pop .28s ease-out}
 .ck.pop input{animation:tick .3s ease-out}.ck.pop input:checked+span{animation:strike .35s ease-out}
-dialog{position:fixed;inset:auto 0 0;margin:0 auto;z-index:5;opacity:0;transform:translateY(100%);transition:transform .3s cubic-bezier(.2,.7,.2,1),opacity .2s,display .3s allow-discrete,overlay .3s allow-discrete}dialog[open]{opacity:1;transform:none}
+dialog{position:fixed;inset:auto 0 var(--kb,0px);margin:0 auto;max-height:calc(var(--vh,100dvh) - 48px - env(safe-area-inset-top));overscroll-behavior:contain;z-index:5;opacity:0;transform:translateY(100%);transition:transform .3s cubic-bezier(.2,.7,.2,1),opacity .2s,display .3s allow-discrete,overlay .3s allow-discrete}dialog[open]{opacity:1;transform:none}
 dialog::backdrop{opacity:0;transition:opacity .25s,display .3s allow-discrete,overlay .3s allow-discrete}dialog[open]::backdrop{opacity:1}
 @starting-style{dialog[open]{opacity:0;transform:translateY(100%)}dialog[open]::backdrop{opacity:0}}
 @media (prefers-reduced-motion:reduce){*,:before,:after,::backdrop{animation:none!important;transition:none!important}}
@@ -75,3 +75,4 @@ dialog::backdrop{opacity:0;transition:opacity .25s,display .3s allow-discrete,ov
 .pay+.fold,.fold+.ex{border-top:1px solid var(--l)}.fold{gap:8px;color:var(--g)}.emp+.fold{border-top:1px solid var(--l)}
 .fold:after{content:'';width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .2s}.fold[aria-expanded=true]:after{transform:translateY(2px) rotate(225deg)}
 .card>.full:first-child{border-top:0}dialog input{min-width:0}dialog input[type=date],dialog input[type=time]{text-align:left}
+dialog h2:focus{outline:none}
