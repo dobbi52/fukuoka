@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=5', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=6', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -18,22 +18,29 @@ let key = null, trip = null, items = [], meta = {}, tab = 'home', day = null, ar
 const of = t => items.filter(x => x.type === t);
 const byId = id => items.find(x => x.id === id);
 const members = () => of('member').sort((a, b) => a.ord - b.ord);
-const nm = id => id === 'all' ? '모두' : byId(id)?.name || '담당 미정';
+const nm = id => id === 'all' ? '모두' : id === 'pool' ? '공금' : byId(id)?.name || '담당 미정';
 const now9 = () => new Date(Date.now() + 9 * 36e5).toISOString();
 const today = () => window.DEMO_TODAY || now9().slice(0, 10);
 const addDay = (d, n) => new Date(Date.parse(d + 'T00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const diff = (a, b) => Math.round((Date.parse(a + 'T00:00Z') - Date.parse(b + 'T00:00Z')) / 864e5);
 const dLabel = d => { const x = new Date(d + 'T00:00Z'); return { d: x.getUTCDate(), m: x.getUTCMonth() + 1, w: '일월화수목금토'[x.getUTCDay()] }; };
-const money = won => cur === 'KRW' ? Math.round(won).toLocaleString('ko-KR') + '원' : Math.round(won * 100 / (eff || rate())).toLocaleString('ko-KR') + '엔';
+const money = (won, r) => cur === 'KRW' ? Math.round(won).toLocaleString('ko-KR') + '원' : Math.round(won * 100 / (r || eff || rate())).toLocaleString('ko-KR') + '엔';
 const raw = e => e.amount.toLocaleString('ko-KR') + (e.cur === 'KRW' ? '원' : '엔');
 const rate = () => byId('settings')?.rate || 900;
-let eff = 0;
+let eff = 0, poolRate = 0;
 const rateNote = () => { const s = byId('settings') || {}; if (s.auto === false) return '직접 정한 환율'; if (!s.at) return '임시 환율'; const d = dLabel(new Date(s.at + 9 * 36e5).toISOString().slice(0, 10)); return `${d.m}월 ${d.d}일 환율`; };
 const mapUrl = (q, drive) => drive ? 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(q) : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
 const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '';
-let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+let toastT; function toast(m, act) {
+  const t = $('#toast'); t.textContent = m; clearTimeout(toastT); const off = () => t.classList.remove('on');
+  if (act) { const b = document.createElement('button'); b.textContent = act[0]; b.onclick = () => { off(); act[1](); }; t.append(b); }
+  t.classList.add('on'); toastT = setTimeout(off, act ? 8000 : 2600);
+}
 const fail = e => { console.error(e); toast(e?.code === 'permission-denied' ? '저장 권한이 없습니다. 다시 들어와 주세요.' : '저장하지 못했습니다. 잠시 뒤 다시 해주세요.'); };
-const add = d => S.add(key, d).catch(fail), upd = (id, p) => S.update(key, id, p).catch(fail), del = id => S.remove(key, id).catch(fail);
+const add = d => S.add(key, d).catch(fail), upd = (id, p) => S.update(key, id, p).catch(fail), del = id => {
+  const { id: _, ...d } = byId(id); S.remove(key, id).catch(fail);
+  toast('지웠습니다.', ['되돌리기', () => { S.restore(key, id, d).catch(fail); toast('되돌렸습니다.'); }]);
+};
 
 /* ---------- 환율 ---------- */
 // 하루 한 번 갱신되는 공개 환율. 가져온 값은 여행 문서에 저장해 네 사람이 같은 환율을 본다.
@@ -51,7 +58,22 @@ async function syncRate() {
   const q = await getRate(), n = byId('settings'); if (!q || !n || n.auto === false || n.at >= q.at) return;
   upd('settings', q); setRates(q.rate, x => !x.rate);
 }
-const setRates = (r, f) => [...of('expense'), ...of('paid')].filter(f).forEach(x => upd(x.id, { rate: r }));
+const setRates = (r, f) => [...of('expense'), ...of('paid'), ...of('fund')].filter(f).forEach(x => upd(x.id, { rate: r }));
+
+/* ---------- 날씨 ---------- */
+// 예보는 16일 뒤까지만 나온다. 여행 날짜가 그 안에 들어오면 날짜 칸에 보인다.
+let wx = null, wxTry = 0;
+const WX = c => c < 2 ? '맑음' : c === 2 ? '구름' : c === 3 ? '흐림' : c < 50 ? '안개' : c < 60 ? '이슬비' : c < 70 ? '비' : c < 80 ? '눈' : c < 83 ? '소나기' : c < 90 ? '눈' : '번개';
+async function syncWx() {
+  if (!wx) try { wx = JSON.parse(ls.get('wx')); } catch {}
+  if (diff(trip.start, today()) > 15 || today() > trip.end || Date.now() - (wx?.t || 0) < 216e5 || Date.now() - wxTry < 6e5) return;
+  wxTry = Date.now();
+  try {
+    const d = (await (await fetch('https://api.open-meteo.com/v1/forecast?latitude=33.59&longitude=130.40&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo&forecast_days=16')).json()).daily, o = {};
+    d.time.forEach((x, i) => { if (d.weather_code[i] !== null) o[x] = [d.weather_code[i], Math.round(d.temperature_2m_max[i]), Math.round(d.temperature_2m_min[i]), d.precipitation_probability_max[i]]; });
+    wx = { t: Date.now(), d: o }; ls.set('wx', JSON.stringify(wx)); render();
+  } catch (e) { console.error(e); }
+}
 
 /* ---------- 화면 ---------- */
 const heart = on => `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M12 20.500C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 6.700A4.500 4.500 0 0 1 21 8.500C21 12 19 15 12 20.500Z"/></svg>`;
@@ -70,7 +92,8 @@ function vHome() {
   const td = of('todo').sort((x, y) => x.ord - y.ord), left = td.filter(x => !x.done).length;
   const todos = `<section><div class="sb h2r"><h2>출발 전에 할 일</h2><button class="txt" data-a="todoAdd">추가</button></div><div class="card">${td.map(x => ck('todo', x, x.done, nm(x.who))).join('') || '<p class="emp">할 일이 없습니다.</p>'}</div></section>`;
   const ev = of('event').filter(e => e.day === day).sort((x, y) => (x.time || '99') < (y.time || '99') ? -1 : 1);
-  const sched = `<section><div class="sb h2r"><h2>일정</h2><button class="txt" data-a="evAdd">추가</button></div><div class="days" role="group" aria-label="날짜">${Array.from({ length: len + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return `<button data-a="day" data-id="${i}" aria-pressed="${i === day}"><b>${d.d}</b>${d.w}</button>`; }).join('')}</div>
+  const wd = i => wx?.d?.[addDay(trip.start, i)], w = wd(day);
+  const sched = `<section><div class="sb h2r"><h2>일정</h2><button class="txt" data-a="evAdd">추가</button></div><div class="days" role="group" aria-label="날짜">${Array.from({ length: len + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return `<button data-a="day" data-id="${i}" aria-pressed="${i === day}"><b>${d.d}</b>${d.w}${wd(i) ? `<small>${WX(wd(i)[0])}</small>` : ''}</button>`; }).join('')}</div>${w ? `<p class="wx">시내 ${WX(w[0])}, ${w[2]}~${w[1]}도${w[3] == null ? '' : `, 비나 눈 올 확률 ${w[3]}%`} <a target="_blank" rel="noopener" href="https://open-meteo.com/">Open-Meteo</a></p>` : ''}
   <div class="tl">${ev.map(e => `<div class="tr" data-k="${e.id}"><button class="tb" data-a="evEdit" data-id="${e.id}"><span class="tm">${esc(e.time || '미정')}</span><i class="st"></i><span class="tt">${esc(e.title)}${e.memo ? `<small>${esc(e.memo)}</small>` : ''}</span></button>${e.map ? `<a target="_blank" rel="noopener" href="${esc(mapUrl(e.map, 0))}">지도</a>` : ''}</div>`).join('') || '<p class="emp">아직 비어 있습니다. 투표에서 뽑힌 곳을 넣거나 직접 추가하세요.</p>'}</div></section>`;
   return `<header class="hd"><div><h1>${esc(trip.title)}</h1><div class="sub">${a.m}월 ${a.d}일(${a.w}) – ${b.d}일(${b.w}), ${members().length}명</div></div><div class="dd">${n > 0 ? 'D-' + n : dur ? cd + 1 + '일째' : ''}</div></header>${top}${dur || (n > 0 && !left) ? sched + (left ? todos : '') : n > 0 ? todos + sched : sched}`;
 }
@@ -89,15 +112,17 @@ function vPlaces() {
 }
 
 const CATS = ['식비', '교통', '렌트', '숙소·항공', '쇼핑', '기타'];
+const result = () => { const r = settle(members().map(m => m.id), of('expense'), of('paid'), rate(), of('fund'), !!byId('settings')?.fundDone); eff = r.eff; poolRate = r.poolRate; return r; };
+const outRate = (a, b) => a === 'pool' || b === 'pool' ? poolRate : eff;
 function vMoney() {
   const ex = of('expense').sort((a, b) => b.at - a.at), pd = of('paid').sort((a, b) => b.at - a.at), ms = members();
-  const r = settle(ms.map(m => m.id), ex, pd, rate());
-  const car = ex.filter(e => e.cat === '렌트').reduce((s, e) => s + toKRW(e.amount, e.cur, e.rate || rate()), 0);
-  eff = r.eff;
+  const fd = of('fund').sort((a, b) => b.at - a.at), fin = !!byId('settings')?.fundDone, r = result();
+  const car = ex.filter(e => e.cat === '렌트').reduce((s, e) => s + toKRW(e.amount, e.cur, e.payer === 'pool' ? poolRate : e.rate || rate()), 0);
+  const lack = r.left < -10, pool = fd.length || r.used ? `<section><h2>공금</h2><div class="card"><div class="rw"><span>${lack ? '모자란 돈' : '남은 돈'}</span><b class="pl-n">${money(Math.abs(r.left), poolRate)}</b></div><div class="rw"><span>걷은 돈</span><b>${money(r.won, poolRate)}</b></div><div class="rw"><span>공금으로 쓴 돈</span><b>${money(r.used, poolRate)}</b></div><button class="full" data-a="fundAdd">더 걷기</button>${r.left > 10 || fin ? `<button class="full" data-a="fundEnd">${fin ? '아직 쓰는 중으로 되돌리기' : '다 썼으면 남은 돈 나누기'}</button>` : ''}</div></section>` : '';
   return head('정산', 'exAdd', '쓴 돈 적기') + `<section class="blue"><div class="sb s14"><span>모두 쓴 돈</span><button class="cur" data-a="cur">${cur === 'JPY' ? '원화로 보기' : '엔화로 보기'}</button></div><div class="big" id="sum" data-n="${parseInt(money(r.total).replace(/,/g, ''))}">${money(r.total)}</div><div class="sb s14"><span>${car ? '이 중 렌트 ' + money(car) : ''}</span><button class="cur" data-a="rate">100엔 = ${rate().toLocaleString('ko-KR')}원</button></div><div class="s13 rn">${rateNote()}</div></section>
-  <section><h2>보낼 돈</h2><div class="card">${r.out.map(o => `<div class="pay" data-k="${o.from}${o.to}"><b>${esc(nm(o.from))}</b><i class="bar"></i><i class="dot y"></i><b class="g">${esc(nm(o.to))}</b><span>${money(o.won)}</span><button class="txt" data-a="paid" data-id="${o.from}|${o.to}|${Math.round(o.won)}">보냄</button></div>`).join('') || '<p class="emp">지금은 보낼 돈이 없습니다.</p>'}</div></section>
+  ${pool}<section><div class="sb h2r"><h2>보낼 돈</h2>${r.out.length ? '<button class="txt" data-a="share">단톡방용 복사</button>' : ''}</div><div class="card">${r.out.map(o => `<div class="pay" data-k="${o.from}${o.to}"><b>${esc(nm(o.from))}</b><i class="bar"></i><i class="dot y"></i><b class="g">${esc(nm(o.to))}</b><span>${money(o.won, outRate(o.from, o.to))}</span><button class="txt" data-a="paid" data-id="${o.from}|${o.to}|${Math.round(o.won)}">보냄</button></div>`).join('') || '<p class="emp">지금은 보낼 돈이 없습니다.</p>'}</div></section>${pool ? '' : '<section><h2>공금</h2><div class="card"><p class="emp">돈을 미리 걷어서 함께 쓰려면 여기에 적어두세요.</p><button class="full" data-a="fundAdd">공금 걷기</button></div></section>'}
   <section><h2>한 사람이 쓴 돈</h2><div class="card">${ms.map(m => `<div class="rw"><span>${esc(m.name)}</span><b>${money(r.spent[m.id])}</b></div>`).join('')}</div></section>
-  <section><h2>쓴 돈 목록</h2><div class="card">${ex.map(e => `<button class="ex" data-k="${e.id}" data-a="exEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${esc(nm(e.payer))} 냄, ${esc(e.cat)}${e.share.length < ms.length ? ', ' + e.share.map(x => esc(nm(x))).join('·') + '만' : ''}</small></span><b>${raw(e)}</b></button>`).join('') || '<p class="emp">항공·숙소비처럼 이미 낸 돈부터 적어보세요.</p>'}${pd.map(p => `<button class="ex" data-k="${p.id}" data-a="paidDel" data-id="${p.id}"><span><b>${esc(nm(p.from))} → ${esc(nm(p.to))}</b><small>보낸 돈</small></span><b>${raw(p)}</b></button>`).join('')}</div><p class="note">엔으로 쓴 돈은 적은 날의 환율로 계산해서, 나중에 환율이 바뀌어도 정산이 달라지지 않습니다. 환율 출처 <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Exchange Rate API</a></p></section>`;
+  <section><h2>쓴 돈 목록</h2><div class="card">${ex.map(e => `<button class="ex" data-k="${e.id}" data-a="exEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${esc(nm(e.payer))} 냄, ${esc(e.cat)}${e.share.length < ms.length ? ', ' + e.share.map(x => esc(nm(x))).join('·') + '만' : ''}</small></span><b>${raw(e)}</b></button>`).join('') || '<p class="emp">항공·숙소비처럼 이미 낸 돈부터 적어보세요.</p>'}${pd.map(p => `<button class="ex" data-k="${p.id}" data-a="paidDel" data-id="${p.id}"><span><b>${esc(nm(p.from))} → ${esc(nm(p.to))}</b><small>보낸 돈</small></span><b>${raw(p)}</b></button>`).join('')}${fd.map(f => `<button class="ex" data-k="${f.id}" data-a="fundEdit" data-id="${f.id}"><span><b>공금 걷음</b><small>${f.who.length === ms.length ? '모두' : f.who.map(x => esc(nm(x))).join('·')}, 한 사람 ${raw(f)}</small></span><b>${raw({ ...f, amount: f.amount * f.who.length })}</b></button>`).join('')}</div><p class="note">엔으로 쓴 돈은 적은 날의 환율로 계산해서, 나중에 환율이 바뀌어도 정산이 달라지지 않습니다. 환율 출처 <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Exchange Rate API</a></p></section>`;
 }
 function vPack() {
   const sh = of('pack').sort((a, b) => a.ord - b.ord), my = of('my').sort((a, b) => a.ord - b.ord);
@@ -161,7 +186,10 @@ const close = () => { $('#dlg').close(); F = null; };
 $('#dlg').addEventListener('submit', e => {
   e.preventDefault(); const d = new FormData(e.target), r = {};
   for (const f of F.fields) { r[f.k] = f.t === 'multi' ? d.getAll(f.k) : String(d.get(f.k) ?? '').trim(); if (f.t === 'number') r[f.k] = Number(r[f.k]); if (f.r && f.t !== 'number' && !r[f.k].length) return bad(f.l + ' 칸을 채워주세요.'); if (f.t === 'number' && !(r[f.k] > 0)) return bad(f.l + ' 칸에 0보다 큰 수를 넣어주세요.'); }
-  const s = F.save; close(); s(r);
+  // 고칠 때는 바뀐 칸만 저장한다. 두 사람이 같은 항목의 다른 칸을 고쳐도 서로 지우지 않는다.
+  const s = F.save, v = F.val, txt = x => Array.isArray(x) ? [...x].sort().join() : String(x ?? '');
+  if (v?.id) { for (const f of F.fields) if (txt(r[f.k]) === txt(v[f.k] ?? f.def)) delete r[f.k]; }
+  close(); if (!v?.id || Object.keys(r).length) s(r);
 });
 const bad = m => { $('#dlg .err').textContent = m; };
 $('#dlg').addEventListener('click', e => {
@@ -175,9 +203,10 @@ const mOpt = () => members().map(m => [m.id, m.name]);
 const whoF = { k: 'who', l: '담당', t: 'pick', get o() { return [['', '미정'], ['all', '모두'], ...mOpt()]; } };
 const dayF = () => ({ k: 'day', l: '날짜', t: 'pick', def: day ?? 0, o: Array.from({ length: diff(trip.end, trip.start) + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return [i, `${d.d}일(${d.w})`]; }) });
 const evF = () => [{ k: 'title', l: '할 일이나 장소', r: 1 }, dayF(), { k: 'time', l: '시간', t: 'time' }, { k: 'map', l: '지도에서 찾을 이름', p: '비워두면 지도 버튼이 없습니다' }, { k: 'memo', l: '메모' }];
-const ev = r => ({ ...r, day: Number(r.day) });
+const ev = r => 'day' in r ? { ...r, day: Number(r.day) } : r;
 const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모' }];
-const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: mOpt(), r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
+const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: [...mOpt(), ...(of('fund').length || of('expense').some(e => e.payer === 'pool') ? [['pool', '공금']] : [])], r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
+const fdF = () => [{ k: 'amount', l: '한 사람이 낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'who', l: '낸 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }];
 const txtF = [{ k: 'text', l: '내용', r: 1 }];
 const put = p => { form({ title: '일정에 넣기', fields: evF(), val: { title: p.name, map: p.name + ' 후쿠오카', memo: p.memo }, ok: '일정에 넣기', save: r => { add({ type: 'event', place: p.id, ...ev(r) }); day = Number(r.day); tab = 'home'; scrollTo(0, 0); render('l'); toast('일정에 넣었습니다.'); } }); };
 const listAdd = (type, title, who) => form({ title, fields: who ? [...txtF, whoF] : txtF, save: r => add({ type, ...r, ...(type === 'my' ? {} : { done: false }), ord: Date.now() }) });
@@ -192,7 +221,7 @@ const A = {
   packAdd: () => listAdd('pack', '함께 챙길 것 추가', 1), packEdit: id => listEdit(byId(id)), packChk: (id, on) => { pop = `[data-a="packChk"][data-id="${id}"]`; upd(id, { done: on }); },
   myAdd: () => listAdd('my', '각자 챙길 것 추가'), myChk: id => flip(id, 'chk'), myEdit: id => form({ title: '고치기', fields: txtF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
   evAdd: () => form({ title: '일정 추가', fields: evF(), save: r => { day = Number(r.day); add({ type: 'event', ...ev(r) }); } }),
-  evEdit: id => form({ title: '일정 고치기', fields: evF(), val: byId(id), save: r => { day = Number(r.day); upd(id, ev(r)); }, del: () => del(id) }),
+  evEdit: id => form({ title: '일정 고치기', fields: evF(), val: byId(id), save: r => { if ('day' in r) day = Number(r.day); upd(id, ev(r)); }, del: () => del(id) }),
   plAdd: () => form({ title: '장소 추가', fields: plF, save: r => add({ type: 'place', ...r, at: Date.now(), votes: {} }) }),
   plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), extra: ['투표와 상관없이 일정에 넣기', () => put(p)], del: () => del(id) }); },
   plPut: id => put(byId(id)), vote: id => flip(id, 'votes'),
@@ -203,7 +232,15 @@ const A = {
     if (r.mode === 'auto') { const q = await getRate(); if (!q) return toast('환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.'); v = { ...q, auto: true }; }
     upd('settings', v); if (r.all) setRates(v.rate, () => true); toast(`100엔 = ${v.rate.toLocaleString('ko-KR')}원으로 맞췄습니다.`);
   } }),
-  paid: id => { const [from, to, w] = id.split('|'); form({ title: `${esc(nm(from))}님이 ${esc(nm(to))}님에게 보냄`, fields: [{ k: 'amount', l: '보낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', o: [['KRW', '원'], ['JPY', '엔']] }], val: cur === 'KRW' ? { amount: Number(w), cur } : { amount: Math.round(w * 100 / eff), cur }, save: r => add({ type: 'paid', from, to, ...r, rate: eff, at: Date.now() }) }); },
+  fundAdd: () => form({ title: '공금 걷기', fields: fdF(), save: r => { add({ type: 'fund', ...r, rate: rate(), at: Date.now() }); if (byId('settings')?.fundDone) upd('settings', { fundDone: false }); } }),
+  fundEdit: id => form({ title: '걷은 돈 고치기', fields: fdF(), val: byId(id), save: r => upd(id, r), del: () => del(id) }),
+  fundEnd: () => { const on = !byId('settings')?.fundDone; upd('settings', { fundDone: on }); toast(on ? '남은 공금을 보낼 돈에 넣었습니다.' : '공금을 다시 쓰는 중으로 바꿨습니다.'); },
+  share: async () => {
+    const r = result(), t = dLabel(today()), won = cur === 'KRW';
+    const s = [`${trip.title} 정산 (${t.m}월 ${t.d}일)`, `모두 쓴 돈 ${money(r.total)}`, ...(r.left > 10 && !byId('settings')?.fundDone ? [`남은 공금 ${money(r.left, poolRate)}`] : []), '', ...r.out.map(o => `${nm(o.from)} → ${nm(o.to)} ${money(o.won, outRate(o.from, o.to))}`), ...(won ? [] : ['', `100엔 = ${rate().toLocaleString('ko-KR')}원 (${rateNote()})`])].join('\n');
+    try { await navigator.clipboard.writeText(s); toast('복사했습니다. 단톡방에 붙여 넣으세요.'); } catch { toast('복사하지 못했습니다. 화면을 캡처해서 보내주세요.'); }
+  },
+  paid: id => { const [from, to, w] = id.split('|'); form({ title: `${esc(nm(from))}${from === 'pool' ? '에서' : '님이'} ${to === 'pool' ? '공금으로' : esc(nm(to)) + '님에게'} 보냄`, fields: [{ k: 'amount', l: '보낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', o: [['KRW', '원'], ['JPY', '엔']] }], val: cur === 'KRW' ? { amount: Number(w), cur } : { amount: Math.round(w * 100 / outRate(from, to)), cur }, save: r => add({ type: 'paid', from, to, ...r, rate: outRate(from, to), at: Date.now() }) }); },
   paidDel: id => form({ title: '보낸 돈 기록', fields: [], ok: '그대로 두기', save() {}, del: () => del(id) }),
   hoEdit: () => form({ title: '숙소 고치기', fields: [{ k: 'name', l: '이름', r: 1 }, { k: 'addr', l: '주소' }, { k: 'in', l: '체크인' }, { k: 'out', l: '체크아웃' }, { k: 'memo', l: '메모' }], val: byId('hotel'), save: r => upd('hotel', r) }),
   flyEdit: id => form({ title: '항공편 고치기', fields: [{ k: 'date', l: '날짜' }, { k: 'dep', l: '출발 시간' }, { k: 'arr', l: '도착 시간' }, { k: 'air', l: '항공사' }], val: byId(id), save: r => upd(id, r) }),
@@ -238,12 +275,12 @@ async function create(seed) {
 function start() {
   stop?.();
   const slow = setTimeout(() => { if (!trip) gate('불러오는 데 시간이 걸립니다. 인터넷 연결을 확인해 주세요.', ['다시 열기', () => location.reload()]); }, 12000);
-  stop = S.watch(key, (t, it, m) => { if (!it.some(x => x.type === 'member')) return; clearTimeout(slow); trip = t; items = it; meta = m; const first = document.body.className === 'in'; document.body.className = ''; render(first ? 'r' : undefined); syncRate(); },
+  stop = S.watch(key, (t, it, m) => { if (!it.some(x => x.type === 'member')) return; clearTimeout(slow); trip = t; items = it; meta = m; const first = document.body.className === 'in'; document.body.className = ''; render(first ? 'r' : undefined); syncRate(); syncWx(); },
     e => { console.error(e); clearTimeout(slow); if (!trip) gate('주소가 맞지 않습니다. 단톡방의 주소를 다시 눌러주세요.'); });
 }
 addEventListener('hashchange', () => { if (/^#(setup|t)=/.test(location.hash)) location.reload(); });
 addEventListener('online', bar); addEventListener('offline', bar);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (trip) syncRate(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (trip) { syncRate(); syncWx(); } } });
 (async () => {
   if (DEMO) { S.init(DEMO); key = 'demo'; return start(); }
   gate('여는 중입니다.');

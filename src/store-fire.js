@@ -32,3 +32,4 @@ const ref = (key, id) => doc(db, 'trips', key, 'items', id);
 export const add = (key, d) => setDoc(doc(collection(db, 'trips', key, 'items')), d);
 export const update = (key, id, p) => updateDoc(ref(key, id), fix(p));
 export const remove = (key, id) => deleteDoc(ref(key, id));
+export const restore = (key, id, d) => setDoc(ref(key, id), d);
