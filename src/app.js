@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=6', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=7', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -164,10 +164,13 @@ function count(fresh) {
   const to = Number(e.dataset.n), from = fresh ? 0 : sum, end = e.textContent, unit = end.slice(-1); sum = to;
   if (from === to || calm.matches || document.hidden) return;
   const t0 = performance.now(), step = t => {
+    if (performance.now() - t0 > 700) { e.textContent = end; return; }
     const p = Math.min(1, Math.max(0, (t - t0) / 600)), v = from + (to - from) * (1 - (1 - p) ** 3);
     e.textContent = p < 1 ? Math.round(v).toLocaleString('ko-KR') + unit : end; if (p < 1) sumT = requestAnimationFrame(step);
   };
   sumT = requestAnimationFrame(step);
+  // 화면 갱신이 멈추는 기기에서도 마지막 값은 반드시 보이게 한다.
+  setTimeout(() => { if (e.isConnected) { e.textContent = end; } }, 750);
 }
 function bar() { const off = !navigator.onLine; $('#net').hidden = !(off && trip); $('#net').textContent = meta.pending ? '인터넷이 끊겼습니다. 고친 내용은 연결되면 올라갑니다.' : '인터넷이 끊겼습니다. 마지막으로 본 내용입니다.'; }
 
