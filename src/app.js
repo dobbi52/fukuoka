@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=8', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=9', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -133,16 +133,27 @@ function vMine() {
   <section><div class="sb h2r"><h2>따로 쓴 돈</h2>${s.l.length ? '<button class="txt" data-a="mnCopy">글로 복사</button>' : ''}</div><div class="card">${s.l.map(e => { const d = kst(e.at); return `<button class="ex" data-k="${e.id}" data-a="mnEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${d.m}월 ${d.d}일, ${esc(e.cat)}</small></span><b>${raw(e)}</b></button>`; }).join('') || '<p class="emp">기념품이나 간식처럼 혼자 쓴 돈을 적어보세요.</p>'}</div><p class="note">이 휴대폰에만 저장되고 친구에게는 보이지 않습니다. 브라우저 기록을 지우면 함께 사라지니, 가끔 글로 복사해 두세요. 늘 같은 앱에서 열어야 이어집니다.</p></section>`;
 }
 const mnF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'cat', l: '분류', t: 'pick', def: '쇼핑', o: CATS.map(c => [c, c]) }];
+// 접어 두는 기록 (보낸 돈, 걷은 돈)
+const opened = {};
+const fold = (k, t, n, rows) => n ? `<button class="full fold" data-a="fold" data-id="${k}" aria-expanded="${!!opened[k]}">${t} ${n}건</button>${opened[k] ? rows : ''}` : '';
+const dl = t => { const d = kst(t); return `${d.m}월 ${d.d}일`; };
+// 쓴 돈을 적은 날짜별로 묶는다. 그날 통화가 하나면 그 통화로, 섞였으면 보고 있는 통화로 합계를 보여준다.
+function byDay(ex, row, conv) {
+  const g = new Map(); for (const e of ex) { const k = dl(e.at) + `(${kst(e.at).w})`; g.has(k) ? g.get(k).push(e) : g.set(k, [e]); }
+  return [...g].map(([k, l]) => `<div class="sb dh"><span>${k}</span><span>${l.every(e => e.cur === l[0].cur) ? raw({ cur: l[0].cur, amount: l.reduce((s, e) => s + e.amount, 0) }) : money(l.reduce((s, e) => s + conv(e), 0))}</span></div><div class="card">${l.map(row).join('')}</div>`).join('');
+}
 function vMoney() {
   if (mv === 'me') return vMine();
   const ex = of('expense').sort((a, b) => b.at - a.at), pd = of('paid').sort((a, b) => b.at - a.at), ms = members();
   const fd = of('fund').sort((a, b) => b.at - a.at), fin = !!byId('settings')?.fundDone, r = result();
   const car = ex.filter(e => e.cat === '렌트').reduce((s, e) => s + toKRW(e.amount, e.cur, e.payer === 'pool' ? poolRate : e.rate || rate()), 0);
-  const lack = r.left < -10, pool = fd.length || r.used ? `<section><h2>공금</h2><div class="card"><div class="rw"><span>${lack ? '모자란 돈' : '남은 돈'}</span><b class="pl-n">${money(Math.abs(r.left), poolRate)}</b></div><div class="rw"><span>걷은 돈</span><b>${money(r.won, poolRate)}</b></div><div class="rw"><span>공금으로 쓴 돈</span><b>${money(r.used, poolRate)}</b></div><button class="full" data-a="fundAdd">더 걷기</button>${r.left > 10 || fin ? `<button class="full" data-a="fundEnd">${fin ? '아직 쓰는 중으로 되돌리기' : '다 썼으면 남은 돈 나누기'}</button>` : ''}</div></section>` : '';
+  const conv = e => toKRW(e.amount, e.cur, e.payer === 'pool' ? poolRate : e.rate || rate());
+  const sent = `${pd.map(p => `<button class="ex" data-k="${p.id}" data-a="paidDel" data-id="${p.id}"><span><b>${esc(nm(p.from))} → ${esc(nm(p.to))}</b><small>${dl(p.at)}</small></span><b>${raw(p)}</b></button>`).join('')}`, got = `${fd.map(f => `<button class="ex" data-k="${f.id}" data-a="fundEdit" data-id="${f.id}"><span><b>${dl(f.at)}</b><small>${f.who.length === ms.length ? '모두' : f.who.map(x => esc(nm(x))).join('·')}, 한 사람 ${raw(f)}</small></span><b>${raw({ ...f, amount: f.amount * f.who.length })}</b></button>`).join('')}`;
+  const lack = r.left < -10, pool = fd.length || r.used ? `<section><h2>공금</h2><div class="card"><div class="rw"><span>${lack ? '모자란 돈' : '남은 돈'}</span><b class="pl-n">${money(Math.abs(r.left), poolRate)}</b></div><div class="rw"><span>걷은 돈</span><b>${money(r.won, poolRate)}</b></div><div class="rw"><span>공금으로 쓴 돈</span><b>${money(r.used, poolRate)}</b></div><button class="full" data-a="fundAdd">더 걷기</button>${r.left > 10 || fin ? `<button class="full" data-a="fundEnd">${fin ? '아직 쓰는 중으로 되돌리기' : '다 썼으면 남은 돈 나누기'}</button>` : ''}${fold('fund', '걷은 기록', fd.length, got)}</div></section>` : '';
   return head('정산', 'exAdd', '쓴 돈 적기') + mvBar() + `<section class="blue"><div class="sb s14"><span>모두 쓴 돈</span><button class="cur" data-a="cur">${cur === 'JPY' ? '원화로 보기' : '엔화로 보기'}</button></div><div class="big" id="sum" data-n="${parseInt(money(r.total).replace(/,/g, ''))}">${money(r.total)}</div><div class="sb s14"><span>${car ? '이 중 렌트 ' + money(car) : ''}</span><button class="cur" data-a="rate">100엔 = ${rate().toLocaleString('ko-KR')}원</button></div><div class="s13 rn">${rateNote()}</div></section>
-  ${pool}<section><div class="sb h2r"><h2>보낼 돈</h2>${r.out.length ? '<button class="txt" data-a="share">단톡방용 복사</button>' : ''}</div><div class="card">${r.out.map(o => `<div class="pay" data-k="${o.from}${o.to}"><b>${esc(nm(o.from))}</b><i class="bar"></i><i class="dot y"></i><b class="g">${esc(nm(o.to))}</b><span>${money(o.won, outRate(o.from, o.to))}</span><button class="txt" data-a="paid" data-id="${o.from}|${o.to}|${Math.round(o.won)}">보냄</button></div>`).join('') || '<p class="emp">지금은 보낼 돈이 없습니다.</p>'}</div></section>${pool ? '' : '<section><h2>공금</h2><div class="card"><p class="emp">돈을 미리 걷어서 함께 쓰려면 여기에 적어두세요.</p><button class="full" data-a="fundAdd">공금 걷기</button></div></section>'}
+  ${pool}<section><div class="sb h2r"><h2>보낼 돈</h2>${r.out.length ? '<button class="txt" data-a="share">단톡방용 복사</button>' : ''}</div><div class="card">${r.out.map(o => `<div class="pay" data-k="${o.from}${o.to}"><b>${esc(nm(o.from))}</b><i class="bar"></i><i class="dot y"></i><b class="g">${esc(nm(o.to))}</b><span>${money(o.won, outRate(o.from, o.to))}</span><button class="txt" data-a="paid" data-id="${o.from}|${o.to}|${Math.round(o.won)}">보냄</button></div>`).join('') || '<p class="emp">지금은 보낼 돈이 없습니다.</p>'}${fold('paid', '보낸 기록', pd.length, sent)}</div></section>${pool ? '' : '<section><h2>공금</h2><div class="card"><p class="emp">돈을 미리 걷어서 함께 쓰려면 여기에 적어두세요.</p><button class="full" data-a="fundAdd">공금 걷기</button></div></section>'}
   <section><h2>한 사람이 쓴 돈</h2><div class="card">${ms.map(m => `<div class="rw"><span>${esc(m.name)}</span><b>${money(r.spent[m.id])}</b></div>`).join('')}</div></section>
-  <section><h2>쓴 돈 목록</h2><div class="card">${ex.map(e => `<button class="ex" data-k="${e.id}" data-a="exEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${esc(nm(e.payer))} 냄, ${esc(e.cat)}${e.share.length < ms.length ? ', ' + e.share.map(x => esc(nm(x))).join('·') + '만' : ''}</small></span><b>${raw(e)}</b></button>`).join('') || '<p class="emp">항공·숙소비처럼 이미 낸 돈부터 적어보세요.</p>'}${pd.map(p => `<button class="ex" data-k="${p.id}" data-a="paidDel" data-id="${p.id}"><span><b>${esc(nm(p.from))} → ${esc(nm(p.to))}</b><small>보낸 돈</small></span><b>${raw(p)}</b></button>`).join('')}${fd.map(f => `<button class="ex" data-k="${f.id}" data-a="fundEdit" data-id="${f.id}"><span><b>공금 걷음</b><small>${f.who.length === ms.length ? '모두' : f.who.map(x => esc(nm(x))).join('·')}, 한 사람 ${raw(f)}</small></span><b>${raw({ ...f, amount: f.amount * f.who.length })}</b></button>`).join('')}</div><p class="note">엔으로 쓴 돈은 적은 날의 환율로 계산해서, 나중에 환율이 바뀌어도 정산이 달라지지 않습니다. 환율 출처 <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Exchange Rate API</a></p></section>`;
+  <section><h2>쓴 돈 목록</h2>${ex.length ? byDay(ex, e => `<button class="ex" data-k="${e.id}" data-a="exEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${esc(nm(e.payer))} 냄, ${esc(e.cat)}${e.share.length < ms.length ? ', ' + e.share.map(x => esc(nm(x))).join('·') + '만' : ''}</small></span><b>${raw(e)}</b></button>`, conv) : '<div class="card"><p class="emp">항공·숙소비처럼 이미 낸 돈부터 적어보세요.</p></div>'}<p class="note">엔으로 쓴 돈은 적은 날의 환율로 계산해서, 나중에 환율이 바뀌어도 정산이 달라지지 않습니다. 환율 출처 <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Exchange Rate API</a></p></section>`;
 }
 function vPack() {
   const sh = of('pack').sort((a, b) => a.ord - b.ord), my = of('my').sort((a, b) => a.ord - b.ord);
@@ -255,6 +266,7 @@ const A = {
     if (r.mode === 'auto') { const q = await getRate(); if (!q) return toast('환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.'); v = { ...q, auto: true }; }
     upd('settings', v); if (r.all) setRates(v.rate, () => true); toast(`100엔 = ${v.rate.toLocaleString('ko-KR')}원으로 맞췄습니다.`);
   } }),
+  fold: k => { opened[k] = !opened[k]; render(); },
   mv: k => { if (k === mv) return; mv = k; ls.set('mv', k); render(k === 'me' ? 'r' : 'l'); },
   me: id => { ls.set('me', ls.get('me') === id ? null : id); render(); },
   mnAdd: () => form({ title: '내 돈 적기', fields: mnF(), save: r => { navigator.storage?.persist?.().catch(() => {}); setMine([...mine(), { id: 'u' + Date.now().toString(36), ...r, rate: rate(), at: Date.now() }]); } }),
