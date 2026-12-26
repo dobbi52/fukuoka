@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=11', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=12', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -76,7 +76,6 @@ async function syncWx() {
 }
 
 /* ---------- 화면 ---------- */
-const heart = on => `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M12 20.500C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 6.700A4.500 4.500 0 0 1 21 8.500C21 12 19 15 12 20.500Z"/></svg>`;
 const head = (t, act, label) => `<header class="hd"><h1>${t}</h1>${act ? `<button class="pri" data-a="${act}">${label}</button>` : ''}</header>`;
 const flight = f => f ? `<section class="blue"><div class="sb s13"><span>${esc(f.label)}</span><span>${esc(f.air)}</span></div><div class="line"><b>${esc(f.dep)}</b><i class="dot"></i><i class="bar"></i><i class="dot y"></i><b>${esc(f.arr)}</b></div><div class="sb s14"><span>${esc(f.from)}</span><span>${esc(f.to)}</span></div></section>` : '';
 
@@ -94,7 +93,7 @@ function vHome() {
   const ev = of('event').filter(e => e.day === day).sort((x, y) => (x.time || '99') < (y.time || '99') ? -1 : 1);
   const wd = i => wx?.d?.[addDay(trip.start, i)], w = wd(day);
   const sched = `<section><div class="sb h2r"><h2>일정</h2><button class="txt" data-a="evAdd">추가</button></div><div class="days" role="group" aria-label="날짜">${Array.from({ length: len + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return `<button data-a="day" data-id="${i}" aria-pressed="${i === day}"><b>${d.d}</b>${d.w}${wd(i) ? `<small>${WX(wd(i)[0])}</small>` : ''}</button>`; }).join('')}</div>${w ? `<p class="wx">시내 ${WX(w[0])}, ${w[2]}~${w[1]}도${w[3] == null ? '' : `, 비나 눈 올 확률 ${w[3]}%`} <a target="_blank" rel="noopener" href="https://open-meteo.com/">Open-Meteo</a></p>` : ''}
-  <div class="tl">${ev.map(e => `<div class="tr" data-k="${e.id}"><button class="tb" data-a="evEdit" data-id="${e.id}"><span class="tm">${esc(e.time || '미정')}</span><i class="st"></i><span class="tt">${esc(e.title)}${e.memo ? `<small>${esc(e.memo)}</small>` : ''}</span></button>${e.map ? `<a target="_blank" rel="noopener" href="${esc(mapUrl(e.map, 0))}">지도</a>` : ''}</div>`).join('') || '<p class="emp">아직 비어 있습니다. 투표에서 뽑힌 곳을 넣거나 직접 추가하세요.</p>'}</div></section>`;
+  <div class="tl">${ev.map(e => `<div class="tr" data-k="${e.id}"><button class="tb" data-a="evEdit" data-id="${e.id}"><span class="tm">${esc(e.time || '미정')}</span><i class="st"></i><span class="tt">${esc(e.title)}${e.memo ? `<small>${esc(e.memo)}</small>` : ''}</span></button>${e.map ? `<a target="_blank" rel="noopener" href="${esc(mapUrl(e.map, 0))}">지도</a>` : ''}</div>`).join('') || '<p class="emp">아직 비어 있습니다. 가고 싶은 곳에서 골라 넣거나 직접 추가하세요.</p>'}</div></section>`;
   return `<header class="hd"><div><h1>${esc(trip.title)}</h1><div class="sub">${a.m}월 ${a.d}일(${a.w}) – ${b.d}일(${b.w}), ${members().length}명</div></div><div class="dd">${n > 0 ? 'D-' + n : dur ? cd + 1 + '일째' : ''}</div></header>${top}${dur || (n > 0 && !left) ? sched + (left ? todos : '') : n > 0 ? todos + sched : sched}`;
 }
 const ck = (a, x, on, right, edit = 1) => `<div class="ck" data-k="${x.id}"><label><input type="checkbox" data-a="${a}Chk" data-id="${x.id}" ${on ? 'checked' : ''}><span>${esc(x.text)}</span></label>${edit ? `<button class="who" data-a="${a}Edit" data-id="${x.id}" aria-label="${esc(x.text)} 고치기">${esc(right)}</button>` : ''}</div>`;
@@ -102,13 +101,20 @@ const ck = (a, x, on, right, edit = 1) => `<div class="ck" data-k="${x.id}"><lab
 // 네 사람 이름을 눌러 켜고 끄는 줄
 const names = (id, map, act, label) => `<div class="nms" role="group" aria-label="${esc(label)}">${members().map(m => `<button data-a="${act}" data-id="${id}|${m.id}" aria-pressed="${!!map?.[m.id]}">${esc(m.name)}</button>`).join('')}</div>`;
 
+const KINDS = ['맛집', '카페', '볼거리', '쇼핑'];
+let kind = 'all';
 function vPlaces() {
-  const ms = members(), vs = p => ms.filter(m => p.votes?.[m.id]).length;
-  const l = of('place').filter(p => area === 'all' || p.area === area).sort((a, b) => vs(b) - vs(a) || a.at - b.at);
-  return head('가고 싶은 곳', 'plAdd', '장소 추가') + `<div class="chips" role="group" aria-label="지역">${[['all', '전체'], ['city', '시내'], ['out', '근교']].map(([k, t]) => `<button data-a="area" data-id="${k}" aria-pressed="${k === area}">${t}</button>`).join('')}</div>` + (l.map(p => {
-    const v = vs(p), placed = of('event').some(e => e.place === p.id), u = safeUrl(p.url);
-    return `<section class="card pl" data-k="${p.id}"><div class="sb"><button class="pn" data-a="plEdit" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.area === 'out' ? '근교, 렌트' : '시내'}${p.memo ? ' / ' + esc(p.memo) : ''}</small></button><span class="cnt" aria-label="${v}명이 원함">${heart(v)}${v}</span></div>${names(p.id, p.votes, 'vote', p.name + ' 가고 싶어요')}<div class="lk">${u ? `<a target="_blank" rel="noopener" href="${esc(u)}">링크</a>` : ''}<a target="_blank" rel="noopener" href="${esc(mapUrl(p.name + ' 후쿠오카', p.area === 'out'))}">${p.area === 'out' ? '길찾기' : '지도'}</a></div>${placed ? '<div class="done">일정에 넣었습니다</div>' : v === ms.length ? `<button class="yel" data-a="plPut" data-id="${p.id}">일정에 넣기</button>` : ''}</section>`;
-  }).join('') || '<p class="emp big">가고 싶은 맛집이나 명소를 올려보세요. 가고 싶은 사람이 자기 이름을 누르고, 네 명이 다 모이면 일정에 넣는 버튼이 나옵니다.</p>');
+  const at = p => of('event').filter(e => e.place === p.id).sort((a, b) => a.day - b.day || ((a.time || '99') < (b.time || '99') ? -1 : 1))[0];
+  const l = of('place').filter(p => (area === 'all' || p.area === area) && (kind === 'all' || p.kind === kind)).map(p => ({ p, e: at(p) }));
+  const wait = l.filter(x => !x.e).sort((a, b) => a.p.at - b.p.at), done = l.filter(x => x.e).sort((a, b) => a.e.day - b.e.day || ((a.e.time || '99') < (b.e.time || '99') ? -1 : 1));
+  const row = ({ p, e }) => {
+    const u = safeUrl(p.url), out = p.area === 'out', d = e && dLabel(addDay(trip.start, e.day));
+    return `<div class="plr" data-k="${p.id}"><button class="pn" data-a="${e ? 'evEdit' : 'plPut'}" data-id="${e ? e.id : p.id}"><i class="${e ? 'on' : 'plus'}"></i><span><b>${esc(p.name)}</b><small>${e ? `${d.d}일(${d.w})${e.time ? ' ' + esc(e.time) : ''}` : (p.kind ? esc(p.kind) + ', ' : '') + (out ? '근교' : '시내') + (p.memo ? ' / ' + esc(p.memo) : '')}</small></span></button>${u ? `<a target="_blank" rel="noopener" href="${esc(u)}">링크</a>` : ''}<a target="_blank" rel="noopener" href="${esc(mapUrl(p.name + ' 후쿠오카', out))}">${out ? '길찾기' : '지도'}</a><button class="who" data-a="plEdit" data-id="${p.id}" aria-label="${esc(p.name)} 고치기">고치기</button></div>`;
+  };
+  return head('가고 싶은 곳', 'plAdd', '장소 추가') + `<div class="chips" role="group" aria-label="지역">${[['all', '전체'], ['city', '시내'], ['out', '근교']].map(([k, t]) => `<button data-a="area" data-id="${k}" aria-pressed="${k === area}">${t}</button>`).join('')}</div>`
+    + `<div class="chips kd" role="group" aria-label="종류">${['all', ...KINDS].map(k => `<button data-a="kind" data-id="${k}" aria-pressed="${k === kind}">${k === 'all' ? '모든 종류' : k}</button>`).join('')}</div>`
+    + (!l.length && of('place').length ? '<p class="emp big">여기에 맞는 곳이 없습니다.</p>' : l.length ? `<section><h2>아직 안 정한 곳</h2><div class="card">${wait.map(row).join('') || '<p class="emp">모두 일정에 넣었습니다.</p>'}</div>${wait.length ? '<p class="note">장소를 누르면 일정에 넣을 수 있습니다.</p>' : ''}</section>${done.length ? `<section><h2>일정에 넣은 곳</h2><div class="card">${done.map(row).join('')}</div><p class="note">누르면 날짜와 시간을 바꿀 수 있습니다.</p></section>` : ''}`
+      : '<p class="emp big">가고 싶은 맛집이나 명소를 올려보세요. 올린 장소를 누르면 날짜를 골라 일정에 넣을 수 있습니다.</p>');
 }
 
 const CATS = ['식비', '교통', '렌트', '숙소·항공', '쇼핑', '기타'];
@@ -284,27 +290,30 @@ const whoF = { k: 'who', l: '담당', t: 'pick', get o() { return [['', '미정'
 const dayF = () => ({ k: 'day', l: '날짜', t: 'pick', def: day ?? 0, o: Array.from({ length: diff(trip.end, trip.start) + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return [i, `${d.d}일(${d.w})`]; }) });
 const evF = () => [{ k: 'title', l: '할 일이나 장소', r: 1 }, dayF(), { k: 'time', l: '시간', t: 'time' }, { k: 'map', l: '지도에서 찾을 이름', p: '비워두면 지도 버튼이 없습니다' }, { k: 'memo', l: '메모' }];
 const ev = r => 'day' in r ? { ...r, day: Number(r.day) } : r;
-const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모' }];
+const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'kind', l: '종류', t: 'pick', r: 1, o: KINDS.map(k => [k, k]) }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모' }];
 const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: [...mOpt(), ...(of('fund').length || of('expense').some(e => e.payer === 'pool') ? [['pool', '공금']] : [])], r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, dateF, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
 const fdF = () => [{ k: 'amount', l: '한 사람이 낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'who', l: '낸 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }];
 const txtF = [{ k: 'text', l: '내용', r: 1 }];
-const put = p => { form({ title: '일정에 넣기', fields: evF(), val: { title: p.name, map: p.name + ' 후쿠오카', memo: p.memo }, ok: '일정에 넣기', save: r => { add({ type: 'event', place: p.id, ...ev(r) }); day = Number(r.day); tab = 'home'; scrollTo(0, 0); render('l'); toast('일정에 넣었습니다.'); } }); };
+const put = p => form({ title: `${esc(p.name)} 일정에 넣기`, fields: [dayF(), { k: 'time', l: '시간 (비워도 됩니다)', t: 'time' }, { k: 'memo', l: '메모' }], val: { memo: p.memo }, ok: '일정에 넣기', save: r => {
+  const e = ev(r); add({ type: 'event', place: p.id, title: p.name, map: p.name + ' 후쿠오카', ...e }); day = e.day;
+  const d = dLabel(addDay(trip.start, e.day)); toast(`${d.d}일(${d.w}) 일정에 넣었습니다.`, ['일정 보기', () => { day = e.day; A.tab('home'); }]);
+} });
 const listAdd = (type, title, who) => form({ title, fields: who ? [...txtF, whoF] : txtF, save: r => add({ type, ...r, ...(type === 'my' ? {} : { done: false }), ord: Date.now() }) });
 const listEdit = x => form({ title: '고치기', fields: [...txtF, whoF], val: x, save: r => upd(x.id, r), del: () => del(x.id) });
 
-const flip = (v, k) => { const [id, m] = v.split('|'); pop = `[data-a="${k === 'votes' ? 'vote' : 'myChk'}"][data-id="${v}"]`; upd(id, { [k + '.' + m]: byId(id)[k]?.[m] ? null : true }); };
+const flip = (v, k) => { const [id, m] = v.split('|'); pop = `[data-a="myChk"][data-id="${v}"]`; upd(id, { [k + '.' + m]: byId(id)[k]?.[m] ? null : true }); };
 const A = {
   tab: id => { if (id === tab) return scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); const ix = k => TABS.findIndex(t => t[0] === k), d = ix(id) > ix(tab) ? 'r' : 'l'; tab = id; scrollTo(0, 0); render(d); },
-  day: id => { const d = Number(id) - day; if (!d) return; day = Number(id); render(d > 0 ? 'dr' : 'dl'); }, area: id => { area = id; render(); },
+  day: id => { const d = Number(id) - day; if (!d) return; day = Number(id); render(d > 0 ? 'dr' : 'dl'); }, area: id => { area = id; render(); }, kind: id => { kind = id; render(); },
   cur: () => { cur = cur === 'JPY' ? 'KRW' : 'JPY'; ls.set('cur', cur); render(); },
   todoAdd: () => listAdd('todo', '할 일 추가', 1), todoEdit: id => listEdit(byId(id)), todoChk: (id, on) => { pop = `[data-a="todoChk"][data-id="${id}"]`; upd(id, { done: on }); },
   packAdd: () => listAdd('pack', '함께 챙길 것 추가', 1), packEdit: id => listEdit(byId(id)), packChk: (id, on) => { pop = `[data-a="packChk"][data-id="${id}"]`; upd(id, { done: on }); },
   myAdd: () => listAdd('my', '각자 챙길 것 추가'), myChk: id => flip(id, 'chk'), myEdit: id => form({ title: '고치기', fields: txtF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
   evAdd: () => form({ title: '일정 추가', fields: evF(), save: r => { day = Number(r.day); add({ type: 'event', ...ev(r) }); } }),
   evEdit: id => form({ title: '일정 고치기', fields: evF(), val: byId(id), save: r => { if ('day' in r) day = Number(r.day); upd(id, ev(r)); }, del: () => del(id) }),
-  plAdd: () => form({ title: '장소 추가', fields: plF, save: r => add({ type: 'place', ...r, at: Date.now(), votes: {} }) }),
-  plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), extra: ['투표와 상관없이 일정에 넣기', () => put(p)], del: () => del(id) }); },
-  plPut: id => put(byId(id)), vote: id => flip(id, 'votes'),
+  plAdd: () => form({ title: '장소 추가', fields: plF, val: { ...(KINDS.includes(kind) ? { kind } : {}), ...(area !== 'all' ? { area } : {}) }, save: r => add({ type: 'place', ...r, at: Date.now() }) }),
+  plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), del: () => del(id) }); },
+  plPut: id => put(byId(id)),
   exAdd: () => form({ title: '쓴 돈 적기', fields: exF(), save: r => add({ type: 'expense', ...dated(r), rate: rate() }) }),
   exEdit: id => form({ title: '쓴 돈 고치기', fields: exF(), val: withDate(byId(id)), save: r => upd(id, dated(r)), del: () => del(id) }),
   rate: () => form({ title: '환율', fields: [{ k: 'mode', l: '정하는 방법', t: 'pick', o: [['auto', '매일 자동으로'], ['me', '직접 정하기']] }, { k: 'rate', l: '100엔은 몇 원인가요 (직접 정할 때)', t: 'number' }, { k: 'all', l: '적용할 곳', t: 'pick', def: '', o: [['', '앞으로 적는 돈부터'], ['1', '이미 적은 돈까지']] }], val: { mode: byId('settings')?.auto === false ? 'me' : 'auto', rate: rate() }, save: async r => {

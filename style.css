@@ -76,3 +76,6 @@ dialog::backdrop{opacity:0;transition:opacity .25s,display .3s allow-discrete,ov
 .fold:after{content:'';width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .2s}.fold[aria-expanded=true]:after{transform:translateY(2px) rotate(225deg)}
 .card>.full:first-child{border-top:0}dialog input{min-width:0}dialog input[type=date],dialog input[type=time]{text-align:left}
 dialog h2:focus{outline:none}
+.plr{display:flex;align-items:center;gap:4px}.plr+.plr{border-top:1px solid var(--l)}.plr .pn{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 0;min-width:0}.plr .pn b{font-size:15px;line-height:21px}.plr>a{display:flex;align-items:center;justify-content:center;min-height:48px;min-width:40px;font-size:14px;white-space:nowrap}.plr .who{white-space:nowrap}
+.pn i{flex:none;position:relative;width:22px;height:22px;border-radius:50%}.pn .on{border:6px solid var(--b);background:#fff}.pn .plus{border:2px solid var(--b)}.pn .plus:before,.pn .plus:after{content:'';position:absolute;left:4px;top:8px;width:10px;height:2px;background:var(--b)}.pn .plus:after{transform:rotate(90deg)}
+.kd{flex-wrap:wrap;gap:6px}.kd button{min-height:40px;padding:0 12px;border-radius:10px;font-size:13px}.kd button[aria-pressed=true]{background:var(--b);border-color:var(--b)}
