@@ -6,7 +6,7 @@ service cloud.firestore {
       allow get: if true;
       allow create: if request.resource.data.keys().hasOnly(['v']) && request.resource.data.v == true;
     }
-    // key는 여행 암호로 계산한 64자 값이다. 암호를 모르면 주소를 알 수 없고, 목록 조회도 막혀 있다.
+    // key는 단톡방 주소에 든 64자 값이다. 모르면 열 수 없고, 목록 조회도 막혀 있다.
     match /trips/{key} {
       allow get: if key.size() == 64;
       allow create: if key.size() == 64
