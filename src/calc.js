@@ -41,3 +41,5 @@ export function settle(members, expenses, paids, rate, funds = [], done = false)
   // eff: 엔으로 볼 때 쓰는 평균 환율. 엔 합계가 실제 쓴 엔과 맞는다.
   return { total, spent, out, won, used, left, pend, poolRate, eff: yen ? total * 100 / yen : rate };
 }
+// 환율 계산 창의 식: 숫자와 +, × 만 쓴다. 끝에 남은 기호는 무시한다.
+export const evalSum = x => x.replace(/[+×]+$/, '').split('+').reduce((s, t) => s + t.split('×').reduce((a, n) => a * Number(n || 0), 1), 0);

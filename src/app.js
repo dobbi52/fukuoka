@@ -1,5 +1,5 @@
 import * as S from 'STORE';
-import { settle, toKRW } from './calc.js';
+import { settle, toKRW, evalSum } from './calc.js';
 const DEMO = window.DEMO_SEED;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=13', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=14', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -131,7 +131,7 @@ function mySum() {
   const w = l.reduce((s, e) => s + toKRW(e.amount, e.cur, e.rate), 0), y = l.reduce((s, e) => s + (e.cur === 'KRW' ? e.amount * 100 / e.rate : e.amount), 0);
   return { l, me, own: both(w, y), share: both(sw, sy), all: both(w + sw, y + sy) };
 }
-const mvBar = () => `<div class="chips" role="group" aria-label="볼 돈">${[['all', '함께'], ['me', '나만']].map(([k, t]) => `<button data-a="mv" data-id="${k}" aria-pressed="${k === mv}">${t}</button>`).join('')}</div>`;
+const mvBar = () => `<div class="chips" role="group" aria-label="볼 돈">${[['all', '함께'], ['me', '나만']].map(([k, t]) => `<button data-a="mv" data-id="${k}" aria-pressed="${k === mv}">${t}</button>`).join('')}<button class="cv" data-a="conv">환율 계산</button></div>`;
 function vMine() {
   const s = mySum();
   return head('정산', 'mnAdd', '내 돈 적기') + mvBar() + `<section class="blue"><div class="sb s14"><span>${s.me ? '이번 여행에 내가 쓴 돈' : '내가 따로 쓴 돈'}</span><button class="cur" data-a="cur">${cur === 'JPY' ? '원화로 보기' : '엔화로 보기'}</button></div><div class="big" id="sum" data-n="${parseInt(s.all.replace(/,/g, ''))}">${s.all}</div>${s.me ? `<div class="sb s14"><span>따로 쓴 돈</span><b>${s.own}</b></div><div class="sb s14"><span>함께 쓴 돈 중 내 몫</span><b>${s.share}</b></div>` : ''}</section>
@@ -258,6 +258,35 @@ function form(o) {
   }).join('')}<p class="err" role="alert"></p><button class="yel" type="submit">${o.ok || '저장'}</button>${o.extra ? `<button class="sec" type="button" data-f="extra">${o.extra[0]}</button>` : ''}${o.del ? `<button class="red" type="button" data-f="del">지우기</button>` : ''}<button class="sec" type="button" data-f="x">닫기</button></form>`;
   lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0;
 }
+/* ---------- 환율 계산 ---------- */
+let cx = '', cIn = 'JPY';
+const KEYS = ['7', '8', '9', '⌫', '4', '5', '6', '×', '1', '2', '3', '+', 'C', '0', '00', '⇅'];
+const KNAME = { '⌫': '한 글자 지우기', '×': '곱하기', '+': '더하기', C: '모두 지우기', '⇅': '엔과 원 바꾸기' };
+function conv() {
+  F = { fields: [], save() {} };
+  $('#dlg').innerHTML = `<form><div class="sb"><h2 tabindex="-1" autofocus>환율 계산</h2><span class="s13 cr">100엔 = ${rate().toLocaleString('ko-KR')}원<small>${rateNote()}</small></span></div><div class="cvd" aria-live="polite"></div><div class="pad">${KEYS.map(k => `<button type="button" data-c="${k}" ${KNAME[k] ? `aria-label="${KNAME[k]}"` : ''} class="${/\d/.test(k) ? '' : 'op'}">${k}</button>`).join('')}</div><div class="two"><button type="button" data-c="me">내 돈으로 적기</button><button type="button" data-c="all">함께 쓴 돈으로 적기</button></div><button class="sec" type="button" data-f="x">닫기</button></form>`;
+  convShow(); lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0;
+}
+const unit = c => c === 'JPY' ? '엔' : '원', other = () => cIn === 'JPY' ? 'KRW' : 'JPY';
+function convShow() {
+  const v = evalSum(cx), o = cIn === 'JPY' ? v * rate() / 100 : v * 100 / rate(), n = x => Math.round(x).toLocaleString('ko-KR');
+  $('#dlg .cvd').innerHTML = `<div class="cx">${/[+×]/.test(cx) ? cx.replace(/\d+/g, d => n(Number(d))).replace(/[+×]/g, ' $& ') : '&nbsp;'}</div><div class="ci">${n(v)}<i>${unit(cIn)}</i></div><div class="co">${n(o)}<i>${unit(other())}</i></div>`;
+  $('#dlg .cvd').classList.toggle('sm', n(Math.max(v, o)).length > 11);
+  document.querySelectorAll('#dlg .two button').forEach(b => { b.disabled = !(Math.round(v) > 0); });
+}
+function convKey(k) {
+  const last = cx.split(/[+×]/).pop();
+  if (k === 'me' || k === 'all') { const val = { amount: Math.round(evalSum(cx)), cur: cIn }; close(); return A[k === 'me' ? 'mnAdd' : 'exAdd'](val); }
+  if (k === 'C') cx = ''; else if (k === '⌫') cx = cx.slice(0, -1); else if (k === '⇅') cIn = other();
+  else if (k === '+' || k === '×') { if (cx) cx = cx.replace(/[+×]$/, '') + k; }
+  else if (last.length + k.length <= 8 && cx.length < 40 && !(last === '' && k === '00')) cx = last === '0' ? cx.slice(0, -1) + (k === '00' ? '0' : k) : cx + k;
+  convShow();
+}
+$('#dlg').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) convKey(b.dataset.c); });
+$('#dlg').addEventListener('keydown', e => {
+  if (!$('#dlg .pad') || e.ctrlKey || e.metaKey) return; const k = { Backspace: '⌫', '*': '×', x: '×', '+': '+' }[e.key] || (/^\d$/.test(e.key) ? e.key : '');
+  if (k) { e.preventDefault(); convKey(k); }
+});
 const close = () => { $('#dlg').close(); unlock(); F = null; };
 // 창이 열려 있는 동안 뒤 화면을 그 자리에 고정한다 (아이폰은 overflow만으로 막히지 않는다).
 let lockY = null;
@@ -315,7 +344,7 @@ const A = {
   plAdd: () => form({ title: '장소 추가', fields: plF, val: { ...(KINDS.includes(kind) ? { kind } : {}), ...(area !== 'all' ? { area } : {}) }, save: r => add({ type: 'place', ...r, at: Date.now() }) }),
   plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), del: () => del(id) }); },
   plPut: id => put(byId(id)),
-  exAdd: () => form({ title: '쓴 돈 적기', fields: exF(), save: r => add({ type: 'expense', ...dated(r), rate: rate() }) }),
+  exAdd: v => form({ title: '쓴 돈 적기', fields: exF(), val: v, save: r => { fromConv(v, 'all'); add({ type: 'expense', ...dated(r), rate: rate() }); } }),
   exEdit: id => form({ title: '쓴 돈 고치기', fields: exF(), val: withDate(byId(id)), save: r => upd(id, dated(r)), del: () => del(id) }),
   rate: () => form({ title: '환율', fields: [{ k: 'mode', l: '정하는 방법', t: 'pick', o: [['auto', '매일 자동으로'], ['me', '직접 정하기']] }, { k: 'rate', l: '100엔은 몇 원인가요 (직접 정할 때)', t: 'number' }, { k: 'all', l: '적용할 곳', t: 'pick', def: '', o: [['', '앞으로 적는 돈부터'], ['1', '이미 적은 돈까지']] }], val: { mode: byId('settings')?.auto === false ? 'me' : 'auto', rate: rate() }, save: async r => {
     let v = { rate: r.rate, auto: false };
@@ -325,7 +354,7 @@ const A = {
   fold: k => { opened[k] = !opened[k]; render(); },
   mv: k => { if (k === mv) return; mv = k; ls.set('mv', k); render(k === 'me' ? 'r' : 'l'); },
   me: id => { ls.set('me', ls.get('me') === id ? null : id); render(); },
-  mnAdd: () => form({ title: '내 돈 적기', fields: mnF(), save: r => { navigator.storage?.persist?.().catch(() => {}); setMine([...mine(), { id: 'u' + Date.now().toString(36), ...dated(r), rate: rate() }]); } }),
+  conv, mnAdd: v => form({ title: '내 돈 적기', fields: mnF(), val: v, save: r => { fromConv(v, 'me'); navigator.storage?.persist?.().catch(() => {}); setMine([...mine(), { id: 'u' + Date.now().toString(36), ...dated(r), rate: rate() }]); } }),
   mnEdit: id => form({ title: '내 돈 고치기', fields: mnF(), val: withDate(mine().find(e => e.id === id)), save: r => setMine(mine().map(e => e.id === id ? { ...e, ...dated(r) } : e)), del: () => {
     const old = mine().find(e => e.id === id); setMine(mine().filter(e => e.id !== id));
     toast('지웠습니다.', ['되돌리기', () => { setMine([...mine(), old]); toast('되돌렸습니다.'); }]);
@@ -353,6 +382,8 @@ const A = {
   copy: async () => { try { await navigator.clipboard.writeText(byId('hotel').addr); toast('주소를 복사했습니다.'); } catch { toast('복사하지 못했습니다. 주소를 길게 눌러 복사하세요.'); } },
   invite: async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('주소를 복사했습니다. 단톡방에만 올려주세요.'); } catch { toast('복사하지 못했습니다. 주소창의 주소를 보내주세요.'); } }
 };
+// 환율 계산에서 넘어와 적었으면 적은 쪽 화면을 보여준다.
+const fromConv = (v, to) => { if (!v) return; cx = ''; mv = to; ls.set('mv', to); render(); toast(to === 'me' ? '"나만"에 적었습니다.' : '함께 쓴 돈에 적었습니다.'); };
 const bkF = [{ k: 'title', l: '예약 이름', r: 1, p: '식당, 입장권 등' }, { k: 'when', l: '날짜와 시간' }, { k: 'memo', l: '메모' }];
 document.addEventListener('click', e => { const b = e.target.closest('button[data-a]'); if (b) A[b.dataset.a]?.(b.dataset.id); });
 document.addEventListener('change', e => { const b = e.target; if (b.matches('input[data-a]')) A[b.dataset.a]?.(b.dataset.id, b.checked); });
