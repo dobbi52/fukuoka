@@ -74,3 +74,4 @@ dialog::backdrop{opacity:0;transition:opacity .25s,display .3s allow-discrete,ov
 .dh{min-height:32px;font-size:14px;font-weight:600;color:var(--g)}.card+.dh{margin-top:12px}
 .pay+.fold,.fold+.ex{border-top:1px solid var(--l)}.fold{gap:8px;color:var(--g)}.emp+.fold{border-top:1px solid var(--l)}
 .fold:after{content:'';width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .2s}.fold[aria-expanded=true]:after{transform:translateY(2px) rotate(225deg)}
+.card>.full:first-child{border-top:0}dialog input{min-width:0}dialog input[type=date],dialog input[type=time]{text-align:left}

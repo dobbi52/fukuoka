@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=9', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=10', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -132,7 +132,12 @@ function vMine() {
   <section><h2>내 이름</h2><div class="nms" role="group" aria-label="내 이름">${members().map(m => `<button data-a="me" data-id="${m.id}" aria-pressed="${m.id === s.me?.id}">${esc(m.name)}</button>`).join('')}</div><p class="note">고르면 함께 쓴 돈 중 내 몫도 더해서 보여줍니다.</p></section>
   <section><div class="sb h2r"><h2>따로 쓴 돈</h2>${s.l.length ? '<button class="txt" data-a="mnCopy">글로 복사</button>' : ''}</div><div class="card">${s.l.map(e => { const d = kst(e.at); return `<button class="ex" data-k="${e.id}" data-a="mnEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${d.m}월 ${d.d}일, ${esc(e.cat)}</small></span><b>${raw(e)}</b></button>`; }).join('') || '<p class="emp">기념품이나 간식처럼 혼자 쓴 돈을 적어보세요.</p>'}</div><p class="note">이 휴대폰에만 저장되고 친구에게는 보이지 않습니다. 브라우저 기록을 지우면 함께 사라지니, 가끔 글로 복사해 두세요. 늘 같은 앱에서 열어야 이어집니다.</p></section>`;
 }
-const mnF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'cat', l: '분류', t: 'pick', def: '쇼핑', o: CATS.map(c => [c, c]) }];
+// 쓴 날짜: 오늘이면 지금 시각, 다른 날이면 그날 낮으로 저장한다.
+const kday = t => new Date(t + 9 * 36e5).toISOString().slice(0, 10);
+const dateF = { k: 'date', l: '쓴 날짜', t: 'date', get def() { return kday(Date.now()); }, r: 1 };
+const dated = ({ date, ...r }) => date ? { ...r, at: date === kday(Date.now()) ? Date.now() : Date.parse(date + 'T12:00:00+09:00') + Date.now() % 36e5 } : r;
+const withDate = e => ({ ...e, date: kday(e.at) });
+const mnF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, dateF, { k: 'cat', l: '분류', t: 'pick', def: '쇼핑', o: CATS.map(c => [c, c]) }];
 // 접어 두는 기록 (보낸 돈, 걷은 돈)
 const opened = {};
 const fold = (k, t, n, rows) => n ? `<button class="full fold" data-a="fold" data-id="${k}" aria-expanded="${!!opened[k]}">${t} ${n}건</button>${opened[k] ? rows : ''}` : '';
@@ -165,7 +170,37 @@ function vBook() {
   <section><h2>항공</h2><div class="card">${f.map(x => `<button class="ex" data-a="flyEdit" data-id="${x.id}"><span><b>${esc(x.date)} ${esc(x.from)} 출발</b><small>${esc(x.air)}</small></span><b>${esc(x.dep)} – ${esc(x.arr)}</b></button>`).join('')}</div></section>
   <section><div class="sb h2r"><h2>렌터카</h2><span class="badge ${c.ok ? 'ok' : ''}">${c.ok ? '예약 완료' : '예약 전'}</span></div><div class="card">${[['빌릴 때', c.pick], ['돌려줄 때', c.drop], ['장소', c.place], ['운전자', c.driver], ['차, 업체', c.co], ['메모', c.memo]].filter((x, i) => i < 4 || x[1]).map(([a, b]) => `<div class="rw"><span>${a}</span><b class="${b ? '' : 'no'}">${esc(b || '미정')}</b></div>`).join('')}${c.place ? `<a class="full" target="_blank" rel="noopener" href="${esc(mapUrl(c.place))}">렌터카 장소 지도</a>` : ''}<button class="full" data-a="carEdit">예약 내용 적기</button></div></section>
   ${bk.length ? `<section><h2>다른 예약</h2><div class="card">${bk.map(b => `<button class="ex" data-k="${b.id}" data-a="bkEdit" data-id="${b.id}"><span><b>${esc(b.title)}</b><small>${esc(b.memo || '')}</small></span><b>${esc(b.when || '')}</b></button>`).join('')}</div></section>` : ''}
-  <section class="sos"><b>급할 때</b><span>경찰 <a href="tel:110">110</a></span><span>구급차, 화재 <a href="tel:119">119</a></span></section><p class="note">여권 번호와 예약 QR은 올리지 마세요.</p>${DEMO ? '' : '<button class="full out" data-a="invite">단톡방에 보낼 주소 복사</button>'}`;
+  <section class="sos"><b>급할 때</b><span>경찰 <a href="tel:110">110</a></span><span>구급차, 화재 <a href="tel:119">119</a></span></section><p class="note">여권 번호와 예약 QR은 올리지 마세요.</p>
+  <section><h2>백업</h2><div class="card"><button class="full" data-a="bkup">백업 파일 저장</button><button class="full" data-a="rest">백업에서 되살리기</button></div><p class="note">함께 쓰는 내용 전체를 파일로 저장합니다. 되살려도 그 뒤에 새로 적은 것은 지워지지 않습니다. "나만"에 적은 돈은 들어가지 않습니다.</p></section>${DEMO ? '' : '<button class="full out" data-a="invite">단톡방에 보낼 주소 복사</button>'}`;
+}
+/* ---------- 백업 ---------- */
+const TYPES = ['member', 'settings', 'flight', 'hotel', 'car', 'event', 'todo', 'pack', 'my', 'place', 'expense', 'paid', 'fund', 'booking'];
+const NUM = ['amount', 'rate', 'at', 'ord', 'day'];
+// 남이 만든 파일이 섞여 들어와도 화면이 깨지지 않게, 앱이 만든 모양만 받는다.
+const okItem = x => x && typeof x === 'object' && /^[\w-]{1,64}$/.test(x.id) && TYPES.includes(x.type) && NUM.every(k => !(k in x) || Number.isFinite(x[k])) && (!['expense', 'paid', 'fund'].includes(x.type) || (x.amount > 0 && x.at > 0)) && (x.type !== 'expense' || Array.isArray(x.share)) && (x.type !== 'fund' || Array.isArray(x.who));
+async function backup() {
+  const d = kday(Date.now()), name = `fukuoka-backup-${d}.txt`, f = new File([JSON.stringify({ app: 'fukuoka-trip', v: 1, at: Date.now(), items })], name, { type: 'text/plain' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); return toast('백업 파일을 내보냈습니다.'); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+  toast('백업 파일을 저장했습니다.');
+}
+const same = (a, b) => { const t = v => v && typeof v === 'object' && !Array.isArray(v) ? '{' + Object.keys(v).sort().map(k => k + ':' + t(v[k])).join() + '}' : JSON.stringify(v); return t(a) === t(b); };
+function restore() {
+  const i = document.createElement('input'); i.type = 'file'; i.id = 'bkfile'; i.hidden = true; document.body.append(i);
+  i.oncancel = () => i.remove();
+  i.onchange = async () => {
+    let j; try { j = JSON.parse(await i.files[0].text()); } catch {} i.remove();
+    if (j?.app !== 'fukuoka-trip' || !Array.isArray(j.items) || !j.items.length || j.items.length > 3000 || !j.items.every(okItem)) return toast('이 앱의 백업 파일이 아닙니다.');
+    const gone = j.items.filter(x => !byId(x.id)), diffs = j.items.filter(x => byId(x.id) && !same(x, byId(x.id))), d = kst(j.at || 0);
+    if (!gone.length && !diffs.length) return toast('지금 내용과 같아서 되살릴 것이 없습니다.');
+    form({ title: `${d.m}월 ${d.d}일 백업에서 되살리기`, fields: [{ k: 'how', l: '되살릴 것', t: 'pick', def: gone.length ? 'gone' : 'all', o: [...(gone.length ? [['gone', `지워진 것만 (${gone.length}건)`]] : []), ...(diffs.length ? [['all', gone.length ? `지워진 것 ${gone.length}건, 바뀐 것 ${diffs.length}건 모두` : `바뀐 것 (${diffs.length}건)`]] : [])] }], ok: '되살리기', save: r => {
+      const l = r.how === 'all' ? [...gone, ...diffs] : gone;
+      l.forEach(({ id, ...x }) => S.restore(key, id, x).catch(fail)); toast(`${l.length}건을 되살렸습니다.`);
+    } });
+  };
+  i.click();
 }
 const TABS = [['home', '홈·일정', vHome], ['places', '가고 싶은 곳', vPlaces], ['money', '정산', vMoney], ['pack', '준비물', vPack], ['book', '예약·렌트', vBook]];
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -239,7 +274,7 @@ const dayF = () => ({ k: 'day', l: '날짜', t: 'pick', def: day ?? 0, o: Array.
 const evF = () => [{ k: 'title', l: '할 일이나 장소', r: 1 }, dayF(), { k: 'time', l: '시간', t: 'time' }, { k: 'map', l: '지도에서 찾을 이름', p: '비워두면 지도 버튼이 없습니다' }, { k: 'memo', l: '메모' }];
 const ev = r => 'day' in r ? { ...r, day: Number(r.day) } : r;
 const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모' }];
-const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: [...mOpt(), ...(of('fund').length || of('expense').some(e => e.payer === 'pool') ? [['pool', '공금']] : [])], r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
+const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: [...mOpt(), ...(of('fund').length || of('expense').some(e => e.payer === 'pool') ? [['pool', '공금']] : [])], r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, dateF, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
 const fdF = () => [{ k: 'amount', l: '한 사람이 낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'who', l: '낸 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }];
 const txtF = [{ k: 'text', l: '내용', r: 1 }];
 const put = p => { form({ title: '일정에 넣기', fields: evF(), val: { title: p.name, map: p.name + ' 후쿠오카', memo: p.memo }, ok: '일정에 넣기', save: r => { add({ type: 'event', place: p.id, ...ev(r) }); day = Number(r.day); tab = 'home'; scrollTo(0, 0); render('l'); toast('일정에 넣었습니다.'); } }); };
@@ -259,8 +294,8 @@ const A = {
   plAdd: () => form({ title: '장소 추가', fields: plF, save: r => add({ type: 'place', ...r, at: Date.now(), votes: {} }) }),
   plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), extra: ['투표와 상관없이 일정에 넣기', () => put(p)], del: () => del(id) }); },
   plPut: id => put(byId(id)), vote: id => flip(id, 'votes'),
-  exAdd: () => form({ title: '쓴 돈 적기', fields: exF(), save: r => add({ type: 'expense', ...r, rate: rate(), at: Date.now() }) }),
-  exEdit: id => form({ title: '쓴 돈 고치기', fields: exF(), val: byId(id), save: r => upd(id, r), del: () => del(id) }),
+  exAdd: () => form({ title: '쓴 돈 적기', fields: exF(), save: r => add({ type: 'expense', ...dated(r), rate: rate() }) }),
+  exEdit: id => form({ title: '쓴 돈 고치기', fields: exF(), val: withDate(byId(id)), save: r => upd(id, dated(r)), del: () => del(id) }),
   rate: () => form({ title: '환율', fields: [{ k: 'mode', l: '정하는 방법', t: 'pick', o: [['auto', '매일 자동으로'], ['me', '직접 정하기']] }, { k: 'rate', l: '100엔은 몇 원인가요 (직접 정할 때)', t: 'number' }, { k: 'all', l: '적용할 곳', t: 'pick', def: '', o: [['', '앞으로 적는 돈부터'], ['1', '이미 적은 돈까지']] }], val: { mode: byId('settings')?.auto === false ? 'me' : 'auto', rate: rate() }, save: async r => {
     let v = { rate: r.rate, auto: false };
     if (r.mode === 'auto') { const q = await getRate(); if (!q) return toast('환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.'); v = { ...q, auto: true }; }
@@ -269,8 +304,8 @@ const A = {
   fold: k => { opened[k] = !opened[k]; render(); },
   mv: k => { if (k === mv) return; mv = k; ls.set('mv', k); render(k === 'me' ? 'r' : 'l'); },
   me: id => { ls.set('me', ls.get('me') === id ? null : id); render(); },
-  mnAdd: () => form({ title: '내 돈 적기', fields: mnF(), save: r => { navigator.storage?.persist?.().catch(() => {}); setMine([...mine(), { id: 'u' + Date.now().toString(36), ...r, rate: rate(), at: Date.now() }]); } }),
-  mnEdit: id => form({ title: '내 돈 고치기', fields: mnF(), val: mine().find(e => e.id === id), save: r => setMine(mine().map(e => e.id === id ? { ...e, ...r } : e)), del: () => {
+  mnAdd: () => form({ title: '내 돈 적기', fields: mnF(), save: r => { navigator.storage?.persist?.().catch(() => {}); setMine([...mine(), { id: 'u' + Date.now().toString(36), ...dated(r), rate: rate() }]); } }),
+  mnEdit: id => form({ title: '내 돈 고치기', fields: mnF(), val: withDate(mine().find(e => e.id === id)), save: r => setMine(mine().map(e => e.id === id ? { ...e, ...dated(r) } : e)), del: () => {
     const old = mine().find(e => e.id === id); setMine(mine().filter(e => e.id !== id));
     toast('지웠습니다.', ['되돌리기', () => { setMine([...mine(), old]); toast('되돌렸습니다.'); }]);
   } }),
@@ -293,6 +328,7 @@ const A = {
   carEdit: () => form({ title: '렌터카', fields: [{ k: 'ok', l: '예약', t: 'pick', o: [['', '예약 전'], ['1', '예약 완료']] }, { k: 'pick', l: '빌릴 때', p: '18일 09:00' }, { k: 'drop', l: '돌려줄 때' }, { k: 'place', l: '장소', p: '지점 이름' }, { k: 'driver', l: '운전자' }, { k: 'co', l: '차, 업체' }, { k: 'memo', l: '메모', p: '스터드리스 타이어 요청 등' }], val: byId('car'), save: r => upd('car', r) }),
   bkAdd: () => form({ title: '예약 추가', fields: bkF, save: r => add({ type: 'booking', ...r, at: Date.now() }) }),
   bkEdit: id => form({ title: '예약 고치기', fields: bkF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
+  bkup: backup, rest: restore,
   copy: async () => { try { await navigator.clipboard.writeText(byId('hotel').addr); toast('주소를 복사했습니다.'); } catch { toast('복사하지 못했습니다. 주소를 길게 눌러 복사하세요.'); } },
   invite: async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('주소를 복사했습니다. 단톡방에만 올려주세요.'); } catch { toast('복사하지 못했습니다. 주소창의 주소를 보내주세요.'); } }
 };
