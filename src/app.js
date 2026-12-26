@@ -1,5 +1,5 @@
 import * as S from 'STORE';
-import { settle, toKRW, evalSum } from './calc.js';
+import { settle, toKRW, evalSum, hangul } from './calc.js';
 const DEMO = window.DEMO_SEED;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=14', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=15', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -248,15 +248,34 @@ function count(fresh) {
 function bar() { const off = !navigator.onLine; $('#net').hidden = !(off && trip); $('#net').textContent = meta.pending ? '인터넷이 끊겼습니다. 고친 내용은 연결되면 올라갑니다.' : '인터넷이 끊겼습니다. 마지막으로 본 내용입니다.'; }
 
 /* ---------- 입력 창 ---------- */
+// 금액 칸: 치는 동안 천 단위 쉼표를 찍고, 커서는 치던 숫자 옆에 그대로 둔다.
+const digits = t => { const [a, ...b] = t.replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^\d.]/g, '').split('.'); return a.replace(/^0+(?=\d)/, '').slice(0, 12) + (b.length ? '.' + b.join('').slice(0, 4) : ''); };
+const comma = t => { const [a, b] = digits(t).split('.'); return a.replace(/\B(?=(\d{3})+$)/g, ',') + (b === undefined ? '' : '.' + b); };
+$('#dlg').addEventListener('input', e => {
+  const i = e.target; if (!i.matches('[data-num]') || e.isComposing) return;
+  let v = i.value, at = i.selectionStart ?? v.length; const old = i.dataset.old ?? '';
+  // 쉼표만 지워졌으면 그 앞의 숫자를 지운다.
+  if (e.inputType === 'deleteContentBackward' && digits(v) === digits(old) && v.length < old.length && at) { v = v.slice(0, at - 1) + v.slice(at); at--; }
+  const right = digits('1' + v.slice(at)).length - 1, out = comma(v); let p = out.length, n = right;
+  while (p > 0 && n > 0) { p--; if (out[p] !== ',') n--; }
+  i.value = i.dataset.old = out; i.setSelectionRange(p, p); han();
+});
+$('#dlg').addEventListener('focusin', e => { if (e.target.matches('[data-num]')) e.target.dataset.old = e.target.value; });
+// 금액 아래에 한글로 읽은 값을 보여준다.
+function han() {
+  const h = $('#han'); if (!h) return; const v = hangul(Number($('#f_amount').value.replace(/,/g, '')));
+  h.textContent = v ? v + ($('#dlg input[name=cur]:checked')?.value === 'KRW' ? ' 원' : ' 엔') : '';
+}
+$('#dlg').addEventListener('change', han);
 let F = null;
 function form(o) {
   F = o; const v = o.val || {};
   $('#dlg').innerHTML = `<form><h2 tabindex="-1" autofocus>${o.title}</h2>${o.fields.map(f => {
     const id = 'f_' + f.k, x = v[f.k] ?? f.def ?? '';
     if (f.t === 'pick' || f.t === 'multi') return `<fieldset><legend>${f.l}</legend><div class="opts">${f.o.map(([k, t]) => `<label><input type="${f.t === 'multi' ? 'checkbox' : 'radio'}" name="${f.k}" value="${esc(k)}" ${(f.t === 'multi' ? x.includes(k) : String(x) === String(k)) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
-    return `<label class="fl" for="${id}">${f.l}</label><input id="${id}" name="${f.k}" type="${f.t || 'text'}" ${f.t === 'number' ? 'inputmode="decimal" step="any" min="0"' : 'maxlength="300"'} value="${esc(x)}" placeholder="${esc(f.p || '')}" ${f.r ? 'required' : ''} autocomplete="off">`;
+    return `<label class="fl" for="${id}">${f.l}</label><input id="${id}" name="${f.k}" type="${f.t === 'number' ? 'text' : f.t || 'text'}" ${f.t === 'number' ? 'inputmode="decimal" data-num' : 'maxlength="300"'} value="${esc(f.t === 'number' ? comma(String(x)) : x)}" placeholder="${esc(f.p || '')}" ${f.r ? 'required' : ''} autocomplete="off" ${f.k === 'amount' ? 'aria-describedby="han"' : ''}>${f.k === 'amount' ? '<p id="han" class="han"></p>' : ''}`;
   }).join('')}<p class="err" role="alert"></p><button class="yel" type="submit">${o.ok || '저장'}</button>${o.extra ? `<button class="sec" type="button" data-f="extra">${o.extra[0]}</button>` : ''}${o.del ? `<button class="red" type="button" data-f="del">지우기</button>` : ''}<button class="sec" type="button" data-f="x">닫기</button></form>`;
-  lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0;
+  han(); lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0;
 }
 /* ---------- 환율 계산 ---------- */
 let cx = '', cIn = 'JPY';
@@ -270,7 +289,7 @@ function conv() {
 const unit = c => c === 'JPY' ? '엔' : '원', other = () => cIn === 'JPY' ? 'KRW' : 'JPY';
 function convShow() {
   const v = evalSum(cx), o = cIn === 'JPY' ? v * rate() / 100 : v * 100 / rate(), n = x => Math.round(x).toLocaleString('ko-KR');
-  $('#dlg .cvd').innerHTML = `<div class="cx">${/[+×]/.test(cx) ? cx.replace(/\d+/g, d => n(Number(d))).replace(/[+×]/g, ' $& ') : '&nbsp;'}</div><div class="ci">${n(v)}<i>${unit(cIn)}</i></div><div class="co">${n(o)}<i>${unit(other())}</i></div>`;
+  $('#dlg .cvd').innerHTML = `<div class="cx">${/[+×]/.test(cx) ? cx.replace(/\d+/g, d => n(Number(d))).replace(/[+×]/g, ' $& ') : '&nbsp;'}</div><div class="ci">${n(v)}<i>${unit(cIn)}</i></div><div class="co">${n(o)}<i>${unit(other())}</i></div><div class="han">${hangul(o) ? hangul(o) + ' ' + unit(other()) : '&nbsp;'}</div>`;
   $('#dlg .cvd').classList.toggle('sm', n(Math.max(v, o)).length > 11);
   document.querySelectorAll('#dlg .two button').forEach(b => { b.disabled = !(Math.round(v) > 0); });
 }
@@ -301,7 +320,7 @@ vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
 $('#dlg').addEventListener('touchmove', e => { const d = $('#dlg'); if (e.touches.length === 1 && (!e.target.closest('form') || d.scrollHeight <= d.clientHeight + 1) && e.target.type !== 'range') e.preventDefault(); }, { passive: false });
 $('#dlg').addEventListener('submit', e => {
   e.preventDefault(); const d = new FormData(e.target), r = {};
-  for (const f of F.fields) { r[f.k] = f.t === 'multi' ? d.getAll(f.k) : String(d.get(f.k) ?? '').trim(); if (f.t === 'number') r[f.k] = Number(r[f.k]); if (f.r && f.t !== 'number' && !r[f.k].length) return bad(f.l + ' 칸을 채워주세요.'); if (f.t === 'number' && !(r[f.k] > 0)) return bad(f.l + ' 칸에 0보다 큰 수를 넣어주세요.'); }
+  for (const f of F.fields) { r[f.k] = f.t === 'multi' ? d.getAll(f.k) : String(d.get(f.k) ?? '').trim(); if (f.t === 'number') r[f.k] = Number(r[f.k].replace(/,/g, '')); if (f.r && f.t !== 'number' && !r[f.k].length) return bad(f.l + ' 칸을 채워주세요.'); if (f.t === 'number' && !(r[f.k] > 0)) return bad(f.l + ' 칸에 0보다 큰 수를 넣어주세요.'); }
   // 고칠 때는 바뀐 칸만 저장한다. 두 사람이 같은 항목의 다른 칸을 고쳐도 서로 지우지 않는다.
   const s = F.save, v = F.val, txt = x => Array.isArray(x) ? [...x].sort().join() : String(x ?? '');
   if (v?.id) { for (const f of F.fields) if (txt(r[f.k]) === txt(v[f.k] ?? f.def)) delete r[f.k]; }

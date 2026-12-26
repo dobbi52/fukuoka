@@ -43,3 +43,14 @@ export function settle(members, expenses, paids, rate, funds = [], done = false)
 }
 // 환율 계산 창의 식: 숫자와 +, × 만 쓴다. 끝에 남은 기호는 무시한다.
 export const evalSum = x => x.replace(/[+×]+$/, '').split('+').reduce((s, t) => s + t.split('×').reduce((a, n) => a * Number(n || 0), 1), 0);
+// 금액을 한글로 읽는다: 500000 → 오십만, 12800 → 만 이천팔백
+export function hangul(n) {
+  n = Math.round(n); if (!(n > 0) || n >= 1e16) return '';
+  const out = [];
+  for (let u = 0; n > 0; u++, n = Math.floor(n / 1e4)) {
+    const g = n % 1e4; if (!g) continue;
+    let t = ''; String(g).padStart(4, '0').split('').forEach((d, i) => { if (d !== '0') t += (d === '1' && i < 3 ? '' : '일이삼사오육칠팔구'[d - 1]) + ['천', '백', '십', ''][i]; });
+    out.unshift((g === 1 && u === 1 && n === 1 ? '' : t) + ['', '만', '억', '조'][u]);
+  }
+  return out.join(' ');
+}
