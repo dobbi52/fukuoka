@@ -8,3 +8,4 @@
 - 소스는 `src/`, 배포 파일은 `app.js`입니다. 고친 뒤 `npm install && npm run build`를 실행하고 함께 올립니다.
 - 보안 규칙은 `firestore.rules`이며 Firebase 콘솔(프로젝트 `fukuoka-trip-cf378`)에 직접 붙여 넣습니다.
 - 주소를 잃어버리면 Firebase 콘솔의 `trips` 문서 ID를 보고 다시 만들 수 있습니다.
+- 환율은 open.er-api.com에서 하루 한 번 받아 여행 문서에 저장합니다. 쓴 돈마다 적은 날의 환율을 함께 남겨 정산이 바뀌지 않습니다.

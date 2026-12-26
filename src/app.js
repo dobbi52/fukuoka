@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=4', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=5', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -24,14 +24,34 @@ const today = () => window.DEMO_TODAY || now9().slice(0, 10);
 const addDay = (d, n) => new Date(Date.parse(d + 'T00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const diff = (a, b) => Math.round((Date.parse(a + 'T00:00Z') - Date.parse(b + 'T00:00Z')) / 864e5);
 const dLabel = d => { const x = new Date(d + 'T00:00Z'); return { d: x.getUTCDate(), m: x.getUTCMonth() + 1, w: '일월화수목금토'[x.getUTCDay()] }; };
-const money = won => cur === 'KRW' ? Math.round(won).toLocaleString('ko-KR') + '원' : Math.round(won * 100 / rate()).toLocaleString('ko-KR') + '엔';
+const money = won => cur === 'KRW' ? Math.round(won).toLocaleString('ko-KR') + '원' : Math.round(won * 100 / (eff || rate())).toLocaleString('ko-KR') + '엔';
 const raw = e => e.amount.toLocaleString('ko-KR') + (e.cur === 'KRW' ? '원' : '엔');
 const rate = () => byId('settings')?.rate || 900;
+let eff = 0;
+const rateNote = () => { const s = byId('settings') || {}; if (s.auto === false) return '직접 정한 환율'; if (!s.at) return '임시 환율'; const d = dLabel(new Date(s.at + 9 * 36e5).toISOString().slice(0, 10)); return `${d.m}월 ${d.d}일 환율`; };
 const mapUrl = (q, drive) => drive ? 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(q) : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
 const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '';
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
 const fail = e => { console.error(e); toast(e?.code === 'permission-denied' ? '저장 권한이 없습니다. 다시 들어와 주세요.' : '저장하지 못했습니다. 잠시 뒤 다시 해주세요.'); };
 const add = d => S.add(key, d).catch(fail), upd = (id, p) => S.update(key, id, p).catch(fail), del = id => S.remove(key, id).catch(fail);
+
+/* ---------- 환율 ---------- */
+// 하루 한 번 갱신되는 공개 환율. 가져온 값은 여행 문서에 저장해 네 사람이 같은 환율을 본다.
+let lastTry = 0;
+async function getRate() {
+  try {
+    const j = await (await fetch('https://open.er-api.com/v6/latest/JPY', { cache: 'no-store' })).json(), r = Math.round(j.rates.KRW * 1e4) / 100;
+    return j.result === 'success' && r > 300 && r < 3000 ? { rate: r, at: j.time_last_update_unix * 1000 } : null;
+  } catch { return null; }
+}
+async function syncRate() {
+  const s = byId('settings');
+  if (!s || meta.cached || s.auto === false || Date.now() - (s.at || 0) < 864e5 || Date.now() - lastTry < 18e5) return;
+  lastTry = Date.now();
+  const q = await getRate(), n = byId('settings'); if (!q || !n || n.auto === false || n.at >= q.at) return;
+  upd('settings', q); setRates(q.rate, x => !x.rate);
+}
+const setRates = (r, f) => [...of('expense'), ...of('paid')].filter(f).forEach(x => upd(x.id, { rate: r }));
 
 /* ---------- 화면 ---------- */
 const heart = on => `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M12 20.500C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 6.700A4.500 4.500 0 0 1 21 8.500C21 12 19 15 12 20.500Z"/></svg>`;
@@ -51,10 +71,10 @@ function vHome() {
   const todos = `<section><div class="sb h2r"><h2>출발 전에 할 일</h2><button class="txt" data-a="todoAdd">추가</button></div><div class="card">${td.map(x => ck('todo', x, x.done, nm(x.who))).join('') || '<p class="emp">할 일이 없습니다.</p>'}</div></section>`;
   const ev = of('event').filter(e => e.day === day).sort((x, y) => (x.time || '99') < (y.time || '99') ? -1 : 1);
   const sched = `<section><div class="sb h2r"><h2>일정</h2><button class="txt" data-a="evAdd">추가</button></div><div class="days" role="group" aria-label="날짜">${Array.from({ length: len + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return `<button data-a="day" data-id="${i}" aria-pressed="${i === day}"><b>${d.d}</b>${d.w}</button>`; }).join('')}</div>
-  <div class="tl">${ev.map(e => `<div class="tr"><button class="tb" data-a="evEdit" data-id="${e.id}"><span class="tm">${esc(e.time || '미정')}</span><i class="st"></i><span class="tt">${esc(e.title)}${e.memo ? `<small>${esc(e.memo)}</small>` : ''}</span></button>${e.map ? `<a target="_blank" rel="noopener" href="${esc(mapUrl(e.map, 0))}">지도</a>` : ''}</div>`).join('') || '<p class="emp">아직 비어 있습니다. 투표에서 뽑힌 곳을 넣거나 직접 추가하세요.</p>'}</div></section>`;
+  <div class="tl">${ev.map(e => `<div class="tr" data-k="${e.id}"><button class="tb" data-a="evEdit" data-id="${e.id}"><span class="tm">${esc(e.time || '미정')}</span><i class="st"></i><span class="tt">${esc(e.title)}${e.memo ? `<small>${esc(e.memo)}</small>` : ''}</span></button>${e.map ? `<a target="_blank" rel="noopener" href="${esc(mapUrl(e.map, 0))}">지도</a>` : ''}</div>`).join('') || '<p class="emp">아직 비어 있습니다. 투표에서 뽑힌 곳을 넣거나 직접 추가하세요.</p>'}</div></section>`;
   return `<header class="hd"><div><h1>${esc(trip.title)}</h1><div class="sub">${a.m}월 ${a.d}일(${a.w}) – ${b.d}일(${b.w}), ${members().length}명</div></div><div class="dd">${n > 0 ? 'D-' + n : dur ? cd + 1 + '일째' : ''}</div></header>${top}${dur || (n > 0 && !left) ? sched + (left ? todos : '') : n > 0 ? todos + sched : sched}`;
 }
-const ck = (a, x, on, right, edit = 1) => `<div class="ck"><label><input type="checkbox" data-a="${a}Chk" data-id="${x.id}" ${on ? 'checked' : ''}><span>${esc(x.text)}</span></label>${edit ? `<button class="who" data-a="${a}Edit" data-id="${x.id}" aria-label="${esc(x.text)} 고치기">${esc(right)}</button>` : ''}</div>`;
+const ck = (a, x, on, right, edit = 1) => `<div class="ck" data-k="${x.id}"><label><input type="checkbox" data-a="${a}Chk" data-id="${x.id}" ${on ? 'checked' : ''}><span>${esc(x.text)}</span></label>${edit ? `<button class="who" data-a="${a}Edit" data-id="${x.id}" aria-label="${esc(x.text)} 고치기">${esc(right)}</button>` : ''}</div>`;
 
 // 네 사람 이름을 눌러 켜고 끄는 줄
 const names = (id, map, act, label) => `<div class="nms" role="group" aria-label="${esc(label)}">${members().map(m => `<button data-a="${act}" data-id="${id}|${m.id}" aria-pressed="${!!map?.[m.id]}">${esc(m.name)}</button>`).join('')}</div>`;
@@ -64,7 +84,7 @@ function vPlaces() {
   const l = of('place').filter(p => area === 'all' || p.area === area).sort((a, b) => vs(b) - vs(a) || a.at - b.at);
   return head('가고 싶은 곳', 'plAdd', '장소 추가') + `<div class="chips" role="group" aria-label="지역">${[['all', '전체'], ['city', '시내'], ['out', '근교']].map(([k, t]) => `<button data-a="area" data-id="${k}" aria-pressed="${k === area}">${t}</button>`).join('')}</div>` + (l.map(p => {
     const v = vs(p), placed = of('event').some(e => e.place === p.id), u = safeUrl(p.url);
-    return `<section class="card pl"><div class="sb"><button class="pn" data-a="plEdit" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.area === 'out' ? '근교, 렌트' : '시내'}${p.memo ? ' / ' + esc(p.memo) : ''}</small></button><span class="cnt" aria-label="${v}명이 원함">${heart(v)}${v}</span></div>${names(p.id, p.votes, 'vote', p.name + ' 가고 싶어요')}<div class="lk">${u ? `<a target="_blank" rel="noopener" href="${esc(u)}">링크</a>` : ''}<a target="_blank" rel="noopener" href="${esc(mapUrl(p.name + ' 후쿠오카', p.area === 'out'))}">${p.area === 'out' ? '길찾기' : '지도'}</a></div>${placed ? '<div class="done">일정에 넣었습니다</div>' : v === ms.length ? `<button class="yel" data-a="plPut" data-id="${p.id}">일정에 넣기</button>` : ''}</section>`;
+    return `<section class="card pl" data-k="${p.id}"><div class="sb"><button class="pn" data-a="plEdit" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.area === 'out' ? '근교, 렌트' : '시내'}${p.memo ? ' / ' + esc(p.memo) : ''}</small></button><span class="cnt" aria-label="${v}명이 원함">${heart(v)}${v}</span></div>${names(p.id, p.votes, 'vote', p.name + ' 가고 싶어요')}<div class="lk">${u ? `<a target="_blank" rel="noopener" href="${esc(u)}">링크</a>` : ''}<a target="_blank" rel="noopener" href="${esc(mapUrl(p.name + ' 후쿠오카', p.area === 'out'))}">${p.area === 'out' ? '길찾기' : '지도'}</a></div>${placed ? '<div class="done">일정에 넣었습니다</div>' : v === ms.length ? `<button class="yel" data-a="plPut" data-id="${p.id}">일정에 넣기</button>` : ''}</section>`;
   }).join('') || '<p class="emp big">가고 싶은 맛집이나 명소를 올려보세요. 가고 싶은 사람이 자기 이름을 누르고, 네 명이 다 모이면 일정에 넣는 버튼이 나옵니다.</p>');
 }
 
@@ -72,30 +92,57 @@ const CATS = ['식비', '교통', '렌트', '숙소·항공', '쇼핑', '기타'
 function vMoney() {
   const ex = of('expense').sort((a, b) => b.at - a.at), pd = of('paid').sort((a, b) => b.at - a.at), ms = members();
   const r = settle(ms.map(m => m.id), ex, pd, rate());
-  const car = ex.filter(e => e.cat === '렌트').reduce((s, e) => s + toKRW(e.amount, e.cur, rate()), 0);
-  return head('정산', 'exAdd', '쓴 돈 적기') + `<section class="blue"><div class="sb s14"><span>모두 쓴 돈</span><button class="cur" data-a="cur">${cur === 'JPY' ? '원화로 보기' : '엔화로 보기'}</button></div><div class="big">${money(r.total)}</div><div class="sb s14"><span>${car ? '이 중 렌트 ' + money(car) : ''}</span><button class="cur" data-a="rate">100엔 = ${rate().toLocaleString('ko-KR')}원</button></div></section>
-  <section><h2>보낼 돈</h2><div class="card">${r.out.map(o => `<div class="pay"><b>${esc(nm(o.from))}</b><i class="bar"></i><i class="dot y"></i><b class="g">${esc(nm(o.to))}</b><span>${money(o.won)}</span><button class="txt" data-a="paid" data-id="${o.from}|${o.to}|${Math.round(o.won)}">보냄</button></div>`).join('') || '<p class="emp">지금은 보낼 돈이 없습니다.</p>'}</div></section>
+  const car = ex.filter(e => e.cat === '렌트').reduce((s, e) => s + toKRW(e.amount, e.cur, e.rate || rate()), 0);
+  eff = r.eff;
+  return head('정산', 'exAdd', '쓴 돈 적기') + `<section class="blue"><div class="sb s14"><span>모두 쓴 돈</span><button class="cur" data-a="cur">${cur === 'JPY' ? '원화로 보기' : '엔화로 보기'}</button></div><div class="big" id="sum" data-n="${parseInt(money(r.total).replace(/,/g, ''))}">${money(r.total)}</div><div class="sb s14"><span>${car ? '이 중 렌트 ' + money(car) : ''}</span><button class="cur" data-a="rate">100엔 = ${rate().toLocaleString('ko-KR')}원</button></div><div class="s13 rn">${rateNote()}</div></section>
+  <section><h2>보낼 돈</h2><div class="card">${r.out.map(o => `<div class="pay" data-k="${o.from}${o.to}"><b>${esc(nm(o.from))}</b><i class="bar"></i><i class="dot y"></i><b class="g">${esc(nm(o.to))}</b><span>${money(o.won)}</span><button class="txt" data-a="paid" data-id="${o.from}|${o.to}|${Math.round(o.won)}">보냄</button></div>`).join('') || '<p class="emp">지금은 보낼 돈이 없습니다.</p>'}</div></section>
   <section><h2>한 사람이 쓴 돈</h2><div class="card">${ms.map(m => `<div class="rw"><span>${esc(m.name)}</span><b>${money(r.spent[m.id])}</b></div>`).join('')}</div></section>
-  <section><h2>쓴 돈 목록</h2><div class="card">${ex.map(e => `<button class="ex" data-a="exEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${esc(nm(e.payer))} 냄, ${esc(e.cat)}${e.share.length < ms.length ? ', ' + e.share.map(x => esc(nm(x))).join('·') + '만' : ''}</small></span><b>${raw(e)}</b></button>`).join('') || '<p class="emp">항공·숙소비처럼 이미 낸 돈부터 적어보세요.</p>'}${pd.map(p => `<button class="ex" data-a="paidDel" data-id="${p.id}"><span><b>${esc(nm(p.from))} → ${esc(nm(p.to))}</b><small>보낸 돈</small></span><b>${raw(p)}</b></button>`).join('')}</div></section>`;
+  <section><h2>쓴 돈 목록</h2><div class="card">${ex.map(e => `<button class="ex" data-k="${e.id}" data-a="exEdit" data-id="${e.id}"><span><b>${esc(e.title)}</b><small>${esc(nm(e.payer))} 냄, ${esc(e.cat)}${e.share.length < ms.length ? ', ' + e.share.map(x => esc(nm(x))).join('·') + '만' : ''}</small></span><b>${raw(e)}</b></button>`).join('') || '<p class="emp">항공·숙소비처럼 이미 낸 돈부터 적어보세요.</p>'}${pd.map(p => `<button class="ex" data-k="${p.id}" data-a="paidDel" data-id="${p.id}"><span><b>${esc(nm(p.from))} → ${esc(nm(p.to))}</b><small>보낸 돈</small></span><b>${raw(p)}</b></button>`).join('')}</div><p class="note">엔으로 쓴 돈은 적은 날의 환율로 계산해서, 나중에 환율이 바뀌어도 정산이 달라지지 않습니다. 환율 출처 <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Exchange Rate API</a></p></section>`;
 }
 function vPack() {
   const sh = of('pack').sort((a, b) => a.ord - b.ord), my = of('my').sort((a, b) => a.ord - b.ord);
-  return head('준비물') + `<section><div class="sb h2r"><h2>함께 챙길 것</h2><button class="txt" data-a="packAdd">추가</button></div><div class="card">${sh.map(x => ck('pack', x, x.done, nm(x.who))).join('') || '<p class="emp">함께 챙길 것이 없습니다.</p>'}</div></section><section><div class="sb h2r"><h2>각자 챙길 것</h2><button class="txt" data-a="myAdd">추가</button></div><div class="card">${my.map(x => `<div class="each"><button class="et" data-a="myEdit" data-id="${x.id}">${esc(x.text)}</button>${names(x.id, x.chk, 'myChk', x.text)}</div>`).join('') || '<p class="emp">각자 챙길 것이 없습니다.</p>'}</div><p class="note">챙긴 사람이 자기 이름을 누르면 됩니다.</p></section>`;
+  return head('준비물') + `<section><div class="sb h2r"><h2>함께 챙길 것</h2><button class="txt" data-a="packAdd">추가</button></div><div class="card">${sh.map(x => ck('pack', x, x.done, nm(x.who))).join('') || '<p class="emp">함께 챙길 것이 없습니다.</p>'}</div></section><section><div class="sb h2r"><h2>각자 챙길 것</h2><button class="txt" data-a="myAdd">추가</button></div><div class="card">${my.map(x => `<div class="each" data-k="${x.id}"><button class="et" data-a="myEdit" data-id="${x.id}">${esc(x.text)}</button>${names(x.id, x.chk, 'myChk', x.text)}</div>`).join('') || '<p class="emp">각자 챙길 것이 없습니다.</p>'}</div><p class="note">챙긴 사람이 자기 이름을 누르면 됩니다.</p></section>`;
 }
 function vBook() {
   const h = byId('hotel') || {}, c = byId('car') || {}, f = ['fly1', 'fly2'].map(byId).filter(Boolean), bk = of('booking').sort((a, b) => a.at - b.at);
   return head('예약·렌트', 'bkAdd', '예약 추가') + `<section class="card ho"><div class="sb"><h2>${esc(h.name)}</h2><button class="txt" data-a="hoEdit">고치기</button></div><p>${esc(h.addr)}</p><div class="sb s14"><span><b>${esc(h.in)}</b> 체크인</span><span><b>${esc(h.out)}</b> 체크아웃</span></div>${h.memo ? `<p>${esc(h.memo)}</p>` : ''}<div class="two"><button data-a="copy">주소 복사</button><a target="_blank" rel="noopener" href="${esc(mapUrl(h.map || h.name || ''))}">지도 열기</a></div></section>
   <section><h2>항공</h2><div class="card">${f.map(x => `<button class="ex" data-a="flyEdit" data-id="${x.id}"><span><b>${esc(x.date)} ${esc(x.from)} 출발</b><small>${esc(x.air)}</small></span><b>${esc(x.dep)} – ${esc(x.arr)}</b></button>`).join('')}</div></section>
   <section><div class="sb h2r"><h2>렌터카</h2><span class="badge ${c.ok ? 'ok' : ''}">${c.ok ? '예약 완료' : '예약 전'}</span></div><div class="card">${[['빌릴 때', c.pick], ['돌려줄 때', c.drop], ['장소', c.place], ['운전자', c.driver], ['차, 업체', c.co], ['메모', c.memo]].filter((x, i) => i < 4 || x[1]).map(([a, b]) => `<div class="rw"><span>${a}</span><b class="${b ? '' : 'no'}">${esc(b || '미정')}</b></div>`).join('')}${c.place ? `<a class="full" target="_blank" rel="noopener" href="${esc(mapUrl(c.place))}">렌터카 장소 지도</a>` : ''}<button class="full" data-a="carEdit">예약 내용 적기</button></div></section>
-  ${bk.length ? `<section><h2>다른 예약</h2><div class="card">${bk.map(b => `<button class="ex" data-a="bkEdit" data-id="${b.id}"><span><b>${esc(b.title)}</b><small>${esc(b.memo || '')}</small></span><b>${esc(b.when || '')}</b></button>`).join('')}</div></section>` : ''}
+  ${bk.length ? `<section><h2>다른 예약</h2><div class="card">${bk.map(b => `<button class="ex" data-k="${b.id}" data-a="bkEdit" data-id="${b.id}"><span><b>${esc(b.title)}</b><small>${esc(b.memo || '')}</small></span><b>${esc(b.when || '')}</b></button>`).join('')}</div></section>` : ''}
   <section class="sos"><b>급할 때</b><span>경찰 <a href="tel:110">110</a></span><span>구급차, 화재 <a href="tel:119">119</a></span></section><p class="note">여권 번호와 예약 QR은 올리지 마세요.</p>${DEMO ? '' : '<button class="full out" data-a="invite">단톡방에 보낼 주소 복사</button>'}`;
 }
 const TABS = [['home', '홈·일정', vHome], ['places', '가고 싶은 곳', vPlaces], ['money', '정산', vMoney], ['pack', '준비물', vPack], ['book', '예약·렌트', vBook]];
-function render() {
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const EASE = 'cubic-bezier(.2,.7,.2,1)';
+let html = '', pop = '', sum = 0, sumT = 0;
+// how: 'l'·'r' 탭을 옮길 때의 방향, 'dl'·'dr' 날짜를 옮길 때의 방향, 없으면 내용만 바뀐 것
+function render(how) {
   if (!trip) return;
-  $('#main').innerHTML = TABS.find(t => t[0] === tab)[2]();
-  $('#nav').innerHTML = TABS.map(([k, t]) => `<button data-a="tab" data-id="${k}" ${k === tab ? 'aria-current="page"' : ''}>${t}</button>`).join('');
-  bar();
+  const m = $('#main'), i = TABS.findIndex(t => t[0] === tab), h = TABS[i][2](), n = $('#nav');
+  if (!n.children.length) n.innerHTML = TABS.map(([k, t]) => `<button data-a="tab" data-id="${k}">${t}</button>`).join('');
+  [...n.children].forEach((b, j) => j === i ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  n.style.setProperty('--i', i); bar();
+  if (h === html && !how) return;
+  const move = !how && html && !calm.matches, was = new Map(move ? [...m.querySelectorAll('[data-k]')].map(e => [e.dataset.k, e.getBoundingClientRect().top]) : []);
+  html = h; m.className = how ? 'go ' + how : ''; m.innerHTML = h;
+  if (move) for (const e of m.querySelectorAll('[data-k]')) {
+    const o = was.get(e.dataset.k), d = o - e.getBoundingClientRect().top;
+    if (o === undefined) e.animate([{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: EASE });
+    else if (Math.abs(d) > 1) e.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 320, easing: EASE });
+  }
+  if (pop && !how) { m.querySelector(pop)?.closest('.ck, button')?.classList.add('pop'); pop = ''; }
+  count(how === 'l' || how === 'r');
+}
+// 모두 쓴 돈의 숫자가 올라가는 효과
+function count(fresh) {
+  cancelAnimationFrame(sumT); const e = $('#sum'); if (!e) return;
+  const to = Number(e.dataset.n), from = fresh ? 0 : sum, end = e.textContent, unit = end.slice(-1); sum = to;
+  if (from === to || calm.matches || document.hidden) return;
+  const t0 = performance.now(), step = t => {
+    const p = Math.min(1, Math.max(0, (t - t0) / 600)), v = from + (to - from) * (1 - (1 - p) ** 3);
+    e.textContent = p < 1 ? Math.round(v).toLocaleString('ko-KR') + unit : end; if (p < 1) sumT = requestAnimationFrame(step);
+  };
+  sumT = requestAnimationFrame(step);
 }
 function bar() { const off = !navigator.onLine; $('#net').hidden = !(off && trip); $('#net').textContent = meta.pending ? '인터넷이 끊겼습니다. 고친 내용은 연결되면 올라갑니다.' : '인터넷이 끊겼습니다. 마지막으로 본 내용입니다.'; }
 
@@ -132,26 +179,31 @@ const ev = r => ({ ...r, day: Number(r.day) });
 const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모' }];
 const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: mOpt(), r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
 const txtF = [{ k: 'text', l: '내용', r: 1 }];
-const put = p => { form({ title: '일정에 넣기', fields: evF(), val: { title: p.name, map: p.name + ' 후쿠오카', memo: p.memo }, ok: '일정에 넣기', save: r => { add({ type: 'event', place: p.id, ...ev(r) }); day = Number(r.day); tab = 'home'; render(); scrollTo(0, 0); toast('일정에 넣었습니다.'); } }); };
+const put = p => { form({ title: '일정에 넣기', fields: evF(), val: { title: p.name, map: p.name + ' 후쿠오카', memo: p.memo }, ok: '일정에 넣기', save: r => { add({ type: 'event', place: p.id, ...ev(r) }); day = Number(r.day); tab = 'home'; scrollTo(0, 0); render('l'); toast('일정에 넣었습니다.'); } }); };
 const listAdd = (type, title, who) => form({ title, fields: who ? [...txtF, whoF] : txtF, save: r => add({ type, ...r, ...(type === 'my' ? {} : { done: false }), ord: Date.now() }) });
 const listEdit = x => form({ title: '고치기', fields: [...txtF, whoF], val: x, save: r => upd(x.id, r), del: () => del(x.id) });
 
-const flip = (v, k) => { const [id, m] = v.split('|'); upd(id, { [k + '.' + m]: byId(id)[k]?.[m] ? null : true }); };
+const flip = (v, k) => { const [id, m] = v.split('|'); pop = `[data-a="${k === 'votes' ? 'vote' : 'myChk'}"][data-id="${v}"]`; upd(id, { [k + '.' + m]: byId(id)[k]?.[m] ? null : true }); };
 const A = {
-  tab: id => { tab = id; render(); scrollTo(0, 0); }, day: id => { day = Number(id); render(); }, area: id => { area = id; render(); },
+  tab: id => { if (id === tab) return scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); const ix = k => TABS.findIndex(t => t[0] === k), d = ix(id) > ix(tab) ? 'r' : 'l'; tab = id; scrollTo(0, 0); render(d); },
+  day: id => { const d = Number(id) - day; if (!d) return; day = Number(id); render(d > 0 ? 'dr' : 'dl'); }, area: id => { area = id; render(); },
   cur: () => { cur = cur === 'JPY' ? 'KRW' : 'JPY'; ls.set('cur', cur); render(); },
-  todoAdd: () => listAdd('todo', '할 일 추가', 1), todoEdit: id => listEdit(byId(id)), todoChk: (id, on) => upd(id, { done: on }),
-  packAdd: () => listAdd('pack', '함께 챙길 것 추가', 1), packEdit: id => listEdit(byId(id)), packChk: (id, on) => upd(id, { done: on }),
+  todoAdd: () => listAdd('todo', '할 일 추가', 1), todoEdit: id => listEdit(byId(id)), todoChk: (id, on) => { pop = `[data-a="todoChk"][data-id="${id}"]`; upd(id, { done: on }); },
+  packAdd: () => listAdd('pack', '함께 챙길 것 추가', 1), packEdit: id => listEdit(byId(id)), packChk: (id, on) => { pop = `[data-a="packChk"][data-id="${id}"]`; upd(id, { done: on }); },
   myAdd: () => listAdd('my', '각자 챙길 것 추가'), myChk: id => flip(id, 'chk'), myEdit: id => form({ title: '고치기', fields: txtF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
   evAdd: () => form({ title: '일정 추가', fields: evF(), save: r => { day = Number(r.day); add({ type: 'event', ...ev(r) }); } }),
   evEdit: id => form({ title: '일정 고치기', fields: evF(), val: byId(id), save: r => { day = Number(r.day); upd(id, ev(r)); }, del: () => del(id) }),
   plAdd: () => form({ title: '장소 추가', fields: plF, save: r => add({ type: 'place', ...r, at: Date.now(), votes: {} }) }),
   plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), extra: ['투표와 상관없이 일정에 넣기', () => put(p)], del: () => del(id) }); },
   plPut: id => put(byId(id)), vote: id => flip(id, 'votes'),
-  exAdd: () => form({ title: '쓴 돈 적기', fields: exF(), save: r => add({ type: 'expense', ...r, at: Date.now() }) }),
+  exAdd: () => form({ title: '쓴 돈 적기', fields: exF(), save: r => add({ type: 'expense', ...r, rate: rate(), at: Date.now() }) }),
   exEdit: id => form({ title: '쓴 돈 고치기', fields: exF(), val: byId(id), save: r => upd(id, r), del: () => del(id) }),
-  rate: () => form({ title: '환율 정하기', fields: [{ k: 'rate', l: '100엔은 몇 원인가요', t: 'number' }], val: { rate: rate() }, save: r => upd('settings', r) }),
-  paid: id => { const [from, to, w] = id.split('|'); form({ title: `${esc(nm(from))}님이 ${esc(nm(to))}님에게 보냄`, fields: [{ k: 'amount', l: '보낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', o: [['KRW', '원'], ['JPY', '엔']] }], val: cur === 'KRW' ? { amount: Number(w), cur } : { amount: Math.round(w * 100 / rate()), cur }, save: r => add({ type: 'paid', from, to, ...r, at: Date.now() }) }); },
+  rate: () => form({ title: '환율', fields: [{ k: 'mode', l: '정하는 방법', t: 'pick', o: [['auto', '매일 자동으로'], ['me', '직접 정하기']] }, { k: 'rate', l: '100엔은 몇 원인가요 (직접 정할 때)', t: 'number' }, { k: 'all', l: '적용할 곳', t: 'pick', def: '', o: [['', '앞으로 적는 돈부터'], ['1', '이미 적은 돈까지']] }], val: { mode: byId('settings')?.auto === false ? 'me' : 'auto', rate: rate() }, save: async r => {
+    let v = { rate: r.rate, auto: false };
+    if (r.mode === 'auto') { const q = await getRate(); if (!q) return toast('환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.'); v = { ...q, auto: true }; }
+    upd('settings', v); if (r.all) setRates(v.rate, () => true); toast(`100엔 = ${v.rate.toLocaleString('ko-KR')}원으로 맞췄습니다.`);
+  } }),
+  paid: id => { const [from, to, w] = id.split('|'); form({ title: `${esc(nm(from))}님이 ${esc(nm(to))}님에게 보냄`, fields: [{ k: 'amount', l: '보낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', o: [['KRW', '원'], ['JPY', '엔']] }], val: cur === 'KRW' ? { amount: Number(w), cur } : { amount: Math.round(w * 100 / eff), cur }, save: r => add({ type: 'paid', from, to, ...r, rate: eff, at: Date.now() }) }); },
   paidDel: id => form({ title: '보낸 돈 기록', fields: [], ok: '그대로 두기', save() {}, del: () => del(id) }),
   hoEdit: () => form({ title: '숙소 고치기', fields: [{ k: 'name', l: '이름', r: 1 }, { k: 'addr', l: '주소' }, { k: 'in', l: '체크인' }, { k: 'out', l: '체크아웃' }, { k: 'memo', l: '메모' }], val: byId('hotel'), save: r => upd('hotel', r) }),
   flyEdit: id => form({ title: '항공편 고치기', fields: [{ k: 'date', l: '날짜' }, { k: 'dep', l: '출발 시간' }, { k: 'arr', l: '도착 시간' }, { k: 'air', l: '항공사' }], val: byId(id), save: r => upd(id, r) }),
@@ -186,12 +238,12 @@ async function create(seed) {
 function start() {
   stop?.();
   const slow = setTimeout(() => { if (!trip) gate('불러오는 데 시간이 걸립니다. 인터넷 연결을 확인해 주세요.', ['다시 열기', () => location.reload()]); }, 12000);
-  stop = S.watch(key, (t, it, m) => { if (!it.some(x => x.type === 'member')) return; clearTimeout(slow); trip = t; items = it; meta = m; document.body.className = ''; render(); },
+  stop = S.watch(key, (t, it, m) => { if (!it.some(x => x.type === 'member')) return; clearTimeout(slow); trip = t; items = it; meta = m; const first = document.body.className === 'in'; document.body.className = ''; render(first ? 'r' : undefined); syncRate(); },
     e => { console.error(e); clearTimeout(slow); if (!trip) gate('주소가 맞지 않습니다. 단톡방의 주소를 다시 눌러주세요.'); });
 }
 addEventListener('hashchange', () => { if (/^#(setup|t)=/.test(location.hash)) location.reload(); });
 addEventListener('online', bar); addEventListener('offline', bar);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (trip) syncRate(); } });
 (async () => {
   if (DEMO) { S.init(DEMO); key = 'demo'; return start(); }
   gate('여는 중입니다.');
