@@ -9,12 +9,16 @@ export function settle(members, expenses, paids, rate, funds = [], done = false)
   }
   // 공금으로 쓴 돈은 걷을 때의 평균 환율로 계산해야, 걷은 엔을 다 쓰면 정확히 0이 된다.
   const poolRate = wonY ? won * 100 / wonY : rate; let used = 0;
+  // back: 먼저 낸 사람이 공금에서 돌려받을 돈. 공금으로 쓴 것으로 치고, 아직 못 받은 만큼(owe)은 공금이 그 사람에게 줄 돈이다.
+  const owe = {};
   for (const e of expenses) {
     const share = (e.share || []).filter(m => m in spent); if (!share.length || !(e.payer in bal)) continue;
-    const r = e.payer === 'pool' ? poolRate : e.rate || rate, w = toKRW(e.amount, e.cur, r); total += w; yen += e.cur === 'KRW' ? w * 100 / r : e.amount; bal[e.payer] += w; if (e.payer === 'pool') used += w;
+    const byPool = e.payer === 'pool' || !!e.back, r = byPool ? poolRate : e.rate || rate, w = toKRW(e.amount, e.cur, r); total += w; yen += e.cur === 'KRW' ? w * 100 / r : e.amount; bal[e.payer] += w; if (byPool) used += w; if (e.back && e.payer !== 'pool') owe[e.payer] = (owe[e.payer] || 0) + w;
     for (const m of share) { bal[m] -= w / share.length; spent[m] += w / share.length; }
   }
   for (const p of paids) if (p.from in bal && p.to in bal) { const w = toKRW(p.amount, p.cur, p.from === 'pool' || p.to === 'pool' ? poolRate : p.rate || rate); bal[p.from] += w; bal[p.to] -= w; }
+  for (const p of paids) if (p.from === 'pool' && owe[p.to]) owe[p.to] = Math.max(0, owe[p.to] - toKRW(p.amount, p.cur, poolRate));
+  let pend = 0; for (const m in owe) { if (owe[m] < 10) { delete owe[m]; continue; } pend += owe[m]; bal[m] -= owe[m]; bal.pool += owe[m]; }
   const left = -bal.pool;
   if (left > 0 && !done) { for (const m of members) bal[m] -= left * dep[m] / won; bal.pool = 0; }
   const plus = [], minus = [];
@@ -27,6 +31,13 @@ export function settle(members, expenses, paids, rate, funds = [], done = false)
     minus[i][1] -= v; plus[j][1] -= v;
     if (minus[i][1] < 1e-6) i++; if (plus[j][1] < 1e-6) j++;
   }
+  // 공금이 줄 돈을 합친다. 같은 사람에게 줄 돈은 더하고, 그 사람이 공금에 낼 돈이 있으면 서로 뺀다.
+  for (const m in owe) {
+    const same = out.find(o => o.from === 'pool' && o.to === m), rev = out.find(o => o.from === m && o.to === 'pool'); let v = owe[m];
+    if (rev) { const c = Math.min(rev.won, v); rev.won -= c; v -= c; }
+    if (same) same.won += v; else if (v >= 10) out.unshift({ from: 'pool', to: m, won: v });
+  }
+  for (let k = out.length; k--;) if (out[k].won < 10) out.splice(k, 1);
   // eff: 엔으로 볼 때 쓰는 평균 환율. 엔 합계가 실제 쓴 엔과 맞는다.
-  return { total, spent, out, won, used, left, poolRate, eff: yen ? total * 100 / yen : rate };
+  return { total, spent, out, won, used, left, pend, poolRate, eff: yen ? total * 100 / yen : rate };
 }
