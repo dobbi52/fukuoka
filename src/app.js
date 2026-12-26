@@ -5,9 +5,9 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const ls = { get(k) { try { return localStorage.getItem('fk_' + k); } catch { return null; } }, set(k, v) { try { v === null ? localStorage.removeItem('fk_' + k) : localStorage.setItem('fk_' + k, v); } catch {} } };
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
-async function derive(pw) {
+async function derive(pw, link) {
   const e = new TextEncoder(), k = await crypto.subtle.importKey('raw', e.encode(pw.normalize('NFC').trim()), 'PBKDF2', false, ['deriveBits']);
-  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: e.encode('fukuoka-trip-app-v1'), iterations: 600000 }, k, 256));
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: e.encode('fukuoka-trip-app-v2|' + link), iterations: 600000 }, k, 256));
 }
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
@@ -87,7 +87,7 @@ function vBook() {
   <section><h2>항공</h2><div class="card">${f.map(x => `<button class="ex" data-a="flyEdit" data-id="${x.id}"><span><b>${esc(x.date)} ${esc(x.from)} 출발</b><small>${esc(x.air)}</small></span><b>${esc(x.dep)} – ${esc(x.arr)}</b></button>`).join('')}</div></section>
   <section><div class="sb h2r"><h2>렌터카</h2><span class="badge ${c.ok ? 'ok' : ''}">${c.ok ? '예약 완료' : '예약 전'}</span></div><div class="card">${[['빌릴 때', c.pick], ['돌려줄 때', c.drop], ['장소', c.place], ['운전자', c.driver], ['차, 업체', c.co], ['메모', c.memo]].filter((x, i) => i < 4 || x[1]).map(([a, b]) => `<div class="rw"><span>${a}</span><b class="${b ? '' : 'no'}">${esc(b || '미정')}</b></div>`).join('')}${c.place ? `<a class="full" target="_blank" rel="noopener" href="${esc(mapUrl(c.place))}">렌터카 장소 지도</a>` : ''}<button class="full" data-a="carEdit">예약 내용 적기</button></div></section>
   ${bk.length ? `<section><h2>다른 예약</h2><div class="card">${bk.map(b => `<button class="ex" data-a="bkEdit" data-id="${b.id}"><span><b>${esc(b.title)}</b><small>${esc(b.memo || '')}</small></span><b>${esc(b.when || '')}</b></button>`).join('')}</div></section>` : ''}
-  <section class="sos"><b>급할 때</b><span>경찰 <a href="tel:110">110</a></span><span>구급차, 화재 <a href="tel:119">119</a></span></section><p class="note">여권 번호와 예약 QR은 올리지 마세요.</p><button class="full out" data-a="logout">${esc(nm(me))} 이름으로 보는 중, 나가기</button>`;
+  <section class="sos"><b>급할 때</b><span>경찰 <a href="tel:110">110</a></span><span>구급차, 화재 <a href="tel:119">119</a></span></section><p class="note">여권 번호와 예약 QR은 올리지 마세요.</p>${DEMO ? '' : '<button class="full out" data-a="invite">친구 초대 주소 복사</button>'}<button class="full out" data-a="logout">${esc(nm(me))} 이름으로 보는 중, 나가기</button>`;
 }
 const TABS = [['home', '홈·일정', vHome], ['places', '가고 싶은 곳', vPlaces], ['money', '정산', vMoney], ['pack', '준비물', vPack], ['book', '예약·렌트', vBook]];
 function render() {
@@ -157,6 +157,7 @@ const A = {
   bkAdd: () => form({ title: '예약 추가', fields: bkF, save: r => add({ type: 'booking', ...r, at: Date.now() }) }),
   bkEdit: id => form({ title: '예약 고치기', fields: bkF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
   copy: async () => { try { await navigator.clipboard.writeText(byId('hotel').addr); toast('주소를 복사했습니다.'); } catch { toast('복사하지 못했습니다. 주소를 길게 눌러 복사하세요.'); } },
+  invite: async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('초대 주소를 복사했습니다. 암호는 따로 알려주세요.'); } catch { toast('복사하지 못했습니다. 주소창의 주소를 보내주세요.'); } },
   logout: () => { stop?.(); stop = null; ls.set('key', null); ls.set('me', null); key = me = trip = null; tab = 'home'; day = null; enter(); }
 };
 const bkF = [{ k: 'title', l: '예약 이름', r: 1, p: '식당, 입장권 등' }, { k: 'when', l: '날짜와 시간' }, { k: 'memo', l: '메모' }];
@@ -167,19 +168,25 @@ document.addEventListener('change', e => { const b = e.target; if (b.matches('in
 let stop = null, wantName = null;
 const norm = s => s.normalize('NFC').replace(/\s/g, '');
 const findMe = n => members().find(m => norm(n) === m.name || norm(n).endsWith(m.name));
+// 짧은 암호를 쓸 수 있도록 초대 주소에 든 값(link)을 함께 섞어 계산한다.
+const inviteUrl = () => location.origin + location.pathname + '#t=' + ls.get('link');
+const showLink = () => { if (ls.get('link')) history.replaceState(null, '', inviteUrl()); };
 function enter(msg = '', setup = null) {
+  const link = setup?.link || ls.get('link');
+  if (!DEMO && !link && !msg) msg = '단톡방에서 받은 초대 주소로 열어주세요.';
   document.body.className = 'in'; bar();
-  $('#gate').innerHTML = `<div class="gt"><h1>후쿠오카 여행</h1><div><div class="gl" aria-hidden="true"><i class="dot"></i><i class="bar"></i><i class="dot y"></i></div><div class="sb"><span>부산 김해</span><span>후쿠오카</span></div></div></div><form class="gf">${setup ? '<p class="lead">처음 여는 여행입니다. 친구들과 함께 쓸 여행 암호를 정해주세요.</p>' : ''}<label for="pw">여행 암호</label><input id="pw" type="${setup ? 'text' : 'password'}" required minlength="${setup ? 8 : 1}" autocomplete="off" autocapitalize="none" placeholder="${setup ? '8자 이상, 띄어쓰기도 됩니다' : '단톡방에서 받은 암호'}"><label for="nm">이름</label><input id="nm" required autocomplete="off" placeholder="성 없이 이름만"><p class="err" role="alert">${esc(msg)}</p><button class="yel">${setup ? '여행 만들기' : '들어가기'}</button><p class="note">${setup ? '암호는 나중에 볼 수 없으니 적어두세요.' : '다른 폰에서도 같은 이름을 넣으면 내 투표와 준비물이 그대로 이어집니다.'}</p></form>`;
+  $('#gate').innerHTML = `<div class="gt"><h1>후쿠오카 여행</h1><div><div class="gl" aria-hidden="true"><i class="dot"></i><i class="bar"></i><i class="dot y"></i></div><div class="sb"><span>부산 김해</span><span>후쿠오카</span></div></div></div><form class="gf">${setup ? '<p class="lead">처음 여는 여행입니다. 친구들과 함께 쓸 여행 암호를 정해주세요.</p>' : ''}<label for="pw">여행 암호</label><input id="pw" type="${setup ? 'text' : 'password'}" required minlength="${setup ? 4 : 1}" autocomplete="off" autocapitalize="none" placeholder="${setup ? '4자 이상' : '단톡방에서 받은 암호'}"><label for="nm">이름</label><input id="nm" required autocomplete="off" placeholder="성 없이 이름만"><p class="err" role="alert">${esc(msg)}</p><button class="yel">${setup ? '여행 만들기' : '들어가기'}</button><p class="note">${setup ? '암호는 나중에 볼 수 없으니 적어두세요.' : '다른 폰에서도 같은 이름을 넣으면 내 투표와 준비물이 그대로 이어집니다.'}</p></form>`;
   $('.gf').onsubmit = async e => {
     e.preventDefault(); const pw = $('#pw').value, name = $('#nm').value, er = $('.gf .err'), bt = $('.gf .yel'), lab = bt.textContent;
+    if (!DEMO && !link) { er.textContent = '단톡방에서 받은 초대 주소로 열어주세요.'; return; }
     er.textContent = ''; bt.disabled = true; bt.textContent = '확인하는 중';
     try {
       if (setup && !setup.items.some(m => m.type === 'member' && (norm(name) === m.name || norm(name).endsWith(m.name)))) throw { m: '함께 가는 네 분의 이름 중 하나를 넣어주세요.' };
-      const k = DEMO ? 'demo' : await derive(pw); let t = await S.getTrip(k);
+      const k = DEMO ? 'demo' : await derive(pw, link); let t = await S.getTrip(k);
       if (!t && setup) { if (await S.claimed()) throw { m: '이미 만든 여행입니다. 정해둔 암호를 넣어주세요.' }; await S.createTrip(k, setup.trip); t = { seeded: false }; }
       if (!t) throw { m: '암호가 맞지 않습니다.' };
       if (setup && !t.seeded) await S.seedTrip(k, setup.items);
-      if (setup) history.replaceState(null, '', location.pathname);
+      if (setup) { ls.set('link', link); showLink(); }
       key = k; wantName = name; start();
     } catch (x) { console.error(x); er.textContent = x.m || (!navigator.onLine || x.code === 'unavailable' ? '처음 들어올 때는 인터넷이 필요합니다.' : x.code === 'permission-denied' ? '저장소 규칙이 아직 설정되지 않았습니다.' : '들어가지 못했습니다. 잠시 뒤 다시 해주세요.'); bt.disabled = false; bt.textContent = lab; }
   };
@@ -192,6 +199,7 @@ function start() {
     document.body.className = ''; render();
   }, e => { console.error(e); if (e.code === 'gone' || e.code === 'permission-denied') A.logout(); });
 }
+addEventListener('hashchange', () => { if (/^#(setup|t)=/.test(location.hash)) location.reload(); });
 addEventListener('online', bar); addEventListener('offline', bar);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 (async () => {
@@ -201,5 +209,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) rend
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const h = location.hash.match(/^#setup=([\w-]+)$/);
   if (h) { try { return enter('', await openSeed(h[1])); } catch (e) { console.error(e); return enter('처음 만들기 주소가 올바르지 않습니다.'); } }
+  const t = location.hash.match(/^#t=([\w-]+)$/); if (t) ls.set('link', t[1]); showLink();
   key = ls.get('key'); me = ls.get('me'); key && me ? start() : enter();
 })();
