@@ -18,7 +18,7 @@ let key = null, trip = null, items = [], meta = {}, tab = 'home', day = null, ar
 const of = t => items.filter(x => x.type === t);
 const byId = id => items.find(x => x.id === id);
 const members = () => of('member').sort((a, b) => a.ord - b.ord);
-const nm = id => id === 'all' ? '모두' : id === 'pool' ? '공금' : byId(id)?.name || '담당 미정';
+const nm = id => Array.isArray(id) ? id.map(byId).filter(Boolean).map(m => m.name).join(', ') || '담당 미정' : id === 'all' ? '모두' : id === 'pool' ? '공금' : byId(id)?.name || '담당 미정';
 const now9 = () => new Date(Date.now() + 9 * 36e5).toISOString();
 const today = () => window.DEMO_TODAY || now9().slice(0, 10);
 const addDay = (d, n) => new Date(Date.parse(d + 'T00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -390,7 +390,14 @@ $('#dlg').addEventListener('click', e => {
   const g = F.del; close(); g();
 });
 const mOpt = () => members().map(m => [m.id, m.name]);
-const whoF = { k: 'who', l: '담당', t: 'pick', get o() { return [['', '미정'], ['all', '모두'], ...mOpt()]; } };
+const whoF = { k: 'who', l: '담당 (여러 명 고를 수 있고, 비우면 미정)', t: 'multi', get o() { return [['all', '모두'], ...mOpt()]; } };
+// 담당은 미정이면 '', 모두면 'all', 한 명이면 그 사람, 둘 이상이면 목록으로 저장한다.
+const whoIn = w => Array.isArray(w) ? w : w ? [w] : [];
+const whoOut = r => { if (!r.who) return r; const w = r.who; return { ...r, who: w.includes('all') || w.length === members().length ? 'all' : w.length > 1 ? w : w[0] || '' }; };
+$('#dlg').addEventListener('change', e => {
+  const i = e.target; if (i.name !== 'who' || !i.checked || !$('#dlg input[name=who][value=all]')) return;
+  document.querySelectorAll('#dlg input[name=who]').forEach(b => { if (b !== i && (i.value === 'all' || b.value === 'all')) b.checked = false; });
+});
 const dayF = () => ({ k: 'day', l: '날짜', t: 'pick', def: day ?? 0, o: Array.from({ length: diff(trip.end, trip.start) + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return [i, `${d.d}일(${d.w})`]; }) });
 const evF = () => [{ k: 'title', l: '할 일이나 장소', r: 1 }, dayF(), { k: 'time', l: '시간', t: 'time' }, { k: 'map', l: '지도에서 찾을 이름', p: '비워두면 지도 버튼이 없습니다' }, { k: 'memo', l: '메모' }];
 const ev = r => 'day' in r ? { ...r, day: Number(r.day) } : r;
@@ -402,8 +409,8 @@ const put = p => form({ title: `${esc(p.name)} 일정에 넣기`, fields: [dayF(
   const e = ev(r); add({ type: 'event', place: p.id, title: p.name, map: p.name + ' 후쿠오카', ...e }); day = e.day;
   const d = dLabel(addDay(trip.start, e.day)); toast(`${d.d}일(${d.w}) 일정에 넣었습니다.`, ['일정 보기', () => { day = e.day; A.tab('home'); }]);
 } });
-const listAdd = (type, title, who) => form({ title, fields: who ? [...txtF, whoF] : txtF, save: r => add({ type, ...r, ...(type === 'my' ? {} : { done: false }), ord: Date.now() }) });
-const listEdit = x => form({ title: '고치기', fields: [...txtF, whoF], val: x, save: r => upd(x.id, r), del: () => del(x.id) });
+const listAdd = (type, title, who) => form({ title, fields: who ? [...txtF, whoF] : txtF, save: r => add({ type, ...whoOut(r), ...(type === 'my' ? {} : { done: false }), ord: Date.now() }) });
+const listEdit = x => form({ title: '고치기', fields: [...txtF, whoF], val: { ...x, who: whoIn(x.who) }, save: r => upd(x.id, whoOut(r)), del: () => del(x.id) });
 
 const flip = (v, k) => { const [id, m] = v.split('|'); pop = `[data-a="myChk"][data-id="${v}"]`; upd(id, { [k + '.' + m]: byId(id)[k]?.[m] ? null : true }); };
 const A = {
