@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=19', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=20', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -465,7 +465,14 @@ document.addEventListener('change', e => { const b = e.target; if (b.matches('in
 
 /* ---------- 열기 ---------- */
 let stop = null;
-const inviteUrl = () => location.origin + location.pathname + '#t=' + key;
+// 짧은 주소(#열 글자)는 여행 문서 주소를 가리키는 문서 하나로 이어진다. 긴 주소(#t=64자)도 계속 열린다.
+const inviteUrl = () => location.origin + location.pathname + (trip?.short ? '#' + trip.short : '#t=' + key);
+const CODE = /^#([a-hjkmnp-z2-9]{10})$/;
+async function openShort(c) {
+  if (ls.get('code') === c && ls.get('key')) return ls.get('key');
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('fukuoka:' + c)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const d = await S.getTrip(h); return /^[0-9a-f]{64}$/.test(d?.to || '') ? d.to : null;
+}
 const showLink = () => { ls.set('key', key); history.replaceState(null, '', inviteUrl()); };
 function gate(msg, btn) {
   document.body.className = 'in';
@@ -484,10 +491,10 @@ async function create(seed) {
 function start() {
   stop?.();
   const slow = setTimeout(() => { if (!trip) gate('불러오는 데 시간이 걸립니다. 인터넷 연결을 확인해 주세요.', ['다시 열기', () => location.reload()]); }, 12000);
-  stop = S.watch(key, (t, it, m) => { if (!it.some(x => x.type === 'member')) return; clearTimeout(slow); trip = t; items = it; meta = m; const first = document.body.className === 'in'; document.body.className = ''; render(first ? 'r' : undefined); syncRate(); syncWx(); },
+  stop = S.watch(key, (t, it, m) => { if (!it.some(x => x.type === 'member')) return; clearTimeout(slow); trip = t; items = it; meta = m; const first = document.body.className === 'in'; if (first && !DEMO) { showLink(); ls.set('code', t.short || null); } document.body.className = ''; render(first ? 'r' : undefined); syncRate(); syncWx(); },
     e => { console.error(e); clearTimeout(slow); if (!trip) gate('주소가 맞지 않습니다. 단톡방의 주소를 다시 눌러주세요.'); });
 }
-addEventListener('hashchange', () => { if (/^#(setup|t)=/.test(location.hash)) location.reload(); });
+addEventListener('hashchange', () => { if (/^#(setup|t)=/.test(location.hash) || (CODE.test(location.hash) && location.hash !== '#' + trip?.short)) location.reload(); });
 addEventListener('storage', e => { if (/^fk_(mine|me)$/.test(e.key)) render(); });
 addEventListener('online', bar); addEventListener('offline', bar);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (trip) { syncRate(); syncWx(); } } });
@@ -498,6 +505,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const h = location.hash.match(/^#setup=([\w-]+)$/), t = location.hash.match(/^#t=([0-9a-f]{64})$/);
   if (h) { try { const seed = await openSeed(h[1]); return gate('처음 여는 여행입니다.', ['여행 만들기', () => create(seed)]); } catch (e) { console.error(e); return gate('처음 만들기 주소가 올바르지 않습니다.'); } }
+  const c = location.hash.match(CODE);
+  if (c) {
+    try { key = await openShort(c[1]); } catch (e) { console.error(e); return gate('주소를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.', ['다시 열기', () => location.reload()]); }
+    if (!key) return gate('주소가 맞지 않습니다. 단톡방의 주소를 다시 눌러주세요.');
+    ls.set('key', key); return start();
+  }
   key = t ? t[1] : ls.get('key'); if (!key) return gate('단톡방에 올라온 주소를 눌러 열어주세요.');
   showLink(); start();
 })();
