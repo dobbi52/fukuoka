@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=18', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=19', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -37,9 +37,9 @@ let toastT; function toast(m, act) {
   t.classList.add('on'); toastT = setTimeout(off, act ? 8000 : 2600);
 }
 const fail = e => { console.error(e); toast(e?.code === 'permission-denied' ? '저장 권한이 없습니다. 다시 들어와 주세요.' : '저장하지 못했습니다. 잠시 뒤 다시 해주세요.'); };
-const add = d => S.add(key, d).catch(fail), upd = (id, p) => S.update(key, id, p).catch(fail), del = id => {
-  const { id: _, ...d } = byId(id); S.remove(key, id).catch(fail);
-  toast('지웠습니다.', ['되돌리기', () => { S.restore(key, id, d).catch(fail); toast('되돌렸습니다.'); }]);
+const add = d => S.add(key, d).catch(fail), upd = (id, p) => S.update(key, id, p).catch(fail), del = (id, more = []) => {
+  const old = [byId(id), ...more].map(({ id, ...d }) => [id, d]); old.forEach(([i]) => S.remove(key, i).catch(fail));
+  toast('지웠습니다.', ['되돌리기', () => { old.forEach(([i, d]) => S.restore(key, i, d).catch(fail)); toast('되돌렸습니다.'); }]);
 };
 
 /* ---------- 환율 ---------- */
@@ -101,6 +101,50 @@ const ck = (a, x, on, right, edit = 1) => `<div class="ck" data-k="${x.id}"><lab
 // 네 사람 이름을 눌러 켜고 끄는 줄
 const names = (id, map, act, label) => `<div class="nms" role="group" aria-label="${esc(label)}">${members().map(m => `<button data-a="${act}" data-id="${id}|${m.id}" aria-pressed="${!!map?.[m.id]}">${esc(m.name)}</button>`).join('')}</div>`;
 
+/* ---------- 사진 ---------- */
+// 사진은 휴대폰에서 작게 줄여(긴 쪽 1080, 200KB 안쪽) 항목 하나로 저장한다. 문서 하나는 1MB를 넘을 수 없다.
+const PMAX = 4, JPG = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/, urls = new Map();
+const photos = id => of('photo').filter(x => x.place === id && picUrl(x)).sort((a, b) => a.at - b.at);
+function toUrl(data) {
+  if (typeof data !== 'string' || !JPG.test(data)) return '';
+  const b = atob(data.slice(23)), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+  return URL.createObjectURL(new Blob([a], { type: 'image/jpeg' }));
+}
+const picUrl = x => { if (!urls.has(x.id)) urls.set(x.id, toUrl(x.data)); return urls.get(x.id); };
+async function shrink(file) {
+  const u = URL.createObjectURL(file), im = new Image();
+  try {
+    await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = u; });
+    const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'), g = c.getContext('2d');
+    for (const [max, q] of [[1080, .75], [1080, .6], [900, .55], [700, .5]]) {
+      const k = Math.min(1, max / Math.max(w, h)); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      const d = c.toDataURL('image/jpeg', q); if (!JPG.test(d)) break; if (d.length <= 270000 || max === 700) return d;
+    }
+    throw 0;
+  } finally { URL.revokeObjectURL(u); }
+}
+// 입력 창의 사진 칸. 저장을 눌러야 실제로 올라가거나 지워진다.
+let PH = null;
+const phHtml = () => { const l = [...PH.old.filter(x => !PH.del.has(x.id)).map(x => [x.id, picUrl(x)]), ...PH.add.map((x, i) => [i, x.url])];
+  return l.map(([k, u]) => `<div class="phx"><img alt="" src="${u}"><button type="button" data-ph="${k}" aria-label="사진 빼기">×</button></div>`).join('') + (PH.busy ? '<p class="s13">사진을 줄이는 중입니다.</p>' : l.length < PMAX ? '<label class="pha"><input type="file" id="phf" accept="image/*" multiple><span>사진 추가</span></label>' : ''); };
+const phShow = () => { const e = $('#dlg .phs'); if (e && PH) e.innerHTML = phHtml(); };
+$('#dlg').addEventListener('change', async e => {
+  if (e.target.id !== 'phf' || !PH) return; const me = PH, room = PMAX - (me.old.length - me.del.size) - me.add.length, l = [...e.target.files]; let no = 0;
+  me.busy = true; phShow();
+  for (const f of l.slice(0, room)) try { const d = await shrink(f); me.add.push({ data: d, url: toUrl(d) }); } catch { no++; }
+  me.busy = false; if (PH !== me) return; phShow();
+  bad(no ? '열 수 없는 사진이 있어 뺐습니다.' : l.length > room ? `사진은 ${PMAX}장까지 넣을 수 있습니다.` : '');
+});
+$('#dlg').addEventListener('click', e => { const b = e.target.closest('[data-ph]'); if (!b || !PH) return; const k = b.dataset.ph; PH.old.some(x => x.id === k) ? PH.del.add(k) : PH.add.splice(Number(k), 1); phShow(); });
+const phSave = (me, place) => { me.del.forEach(id => S.remove(key, id).catch(fail)); me.add.forEach((x, i) => add({ type: 'photo', place, data: x.data, at: Date.now() + i })); };
+const newId = () => 'p' + [...crypto.getRandomValues(new Uint8Array(10))].map(b => b.toString(16).padStart(2, '0')).join('');
+function viewer(v) {
+  const [id, n] = v.split('|'), p = byId(id), l = photos(id); if (!p) return;
+  F = { fields: [], save() {} };
+  $('#dlg').innerHTML = `<form><h2 tabindex="-1" autofocus>${esc(p.name)}</h2>${l.length ? `<div class="view">${l.map((x, i) => `<img alt="${esc(p.name)} 사진 ${i + 1}" src="${picUrl(x)}">`).join('')}</div>${l.length > 1 ? `<p class="note ctr">사진 ${l.length}장, 옆으로 넘겨 보세요.</p>` : ''}` : ''}${p.memo ? `<p class="mf">${esc(p.memo)}</p>` : ''}<button class="sec" type="button" data-f="x">닫기</button></form>`;
+  lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0; const w = $('#dlg .view'); if (w) w.scrollLeft = w.clientWidth * Number(n);
+}
 const KINDS = ['맛집', '카페', '볼거리', '쇼핑'];
 let kind = 'all';
 function vPlaces() {
@@ -108,8 +152,9 @@ function vPlaces() {
   const l = of('place').filter(p => (area === 'all' || p.area === area) && (kind === 'all' || p.kind === kind)).map(p => ({ p, e: at(p) }));
   const wait = l.filter(x => !x.e).sort((a, b) => a.p.at - b.p.at), done = l.filter(x => x.e).sort((a, b) => a.e.day - b.e.day || ((a.e.time || '99') < (b.e.time || '99') ? -1 : 1));
   const row = ({ p, e }) => {
+    const ph = photos(p.id), more = p.memo || ph.length ? `<div class="pd">${ph.length ? `<div class="ths">${ph.map((x, i) => `<button data-a="pic" data-id="${p.id}|${i}" aria-label="${esc(p.name)} 사진 ${i + 1} 크게 보기"><img alt="" src="${picUrl(x)}"></button>`).join('')}</div>` : ''}${p.memo ? `<button class="mm" data-a="pic" data-id="${p.id}|0">${esc(p.memo)}</button>` : ''}</div>` : '';
     const u = safeUrl(p.url), out = p.area === 'out', d = e && dLabel(addDay(trip.start, e.day));
-    return `<div class="plr" data-k="${p.id}"><button class="pn" data-a="${e ? 'evEdit' : 'plPut'}" data-id="${e ? e.id : p.id}"><i class="${e ? 'on' : 'plus'}"></i><span><b>${esc(p.name)}</b><small>${e ? `${d.d}일(${d.w})${e.time ? ' ' + esc(e.time) : ''}` : (p.kind ? esc(p.kind) + ', ' : '') + (out ? '근교' : '시내') + (p.memo ? ' / ' + esc(p.memo) : '')}</small></span></button>${u ? `<a target="_blank" rel="noopener" href="${esc(u)}">링크</a>` : ''}<a target="_blank" rel="noopener" href="${esc(mapUrl(p.name + ' 후쿠오카', out))}">${out ? '길찾기' : '지도'}</a><button class="who" data-a="plEdit" data-id="${p.id}" aria-label="${esc(p.name)} 고치기">고치기</button></div>`;
+    return `<div class="plw" data-k="${p.id}"><div class="plr"><button class="pn" data-a="${e ? 'evEdit' : 'plPut'}" data-id="${e ? e.id : p.id}"><i class="${e ? 'on' : 'plus'}"></i><span><b>${esc(p.name)}</b><small>${e ? `${d.d}일(${d.w})${e.time ? ' ' + esc(e.time) : ''}` : (p.kind ? esc(p.kind) + ', ' : '') + (out ? '근교' : '시내')}</small></span></button>${u ? `<a target="_blank" rel="noopener" href="${esc(u)}">링크</a>` : ''}<a target="_blank" rel="noopener" href="${esc(mapUrl(p.name + ' 후쿠오카', out))}">${out ? '길찾기' : '지도'}</a><button class="who" data-a="plEdit" data-id="${p.id}" aria-label="${esc(p.name)} 고치기">고치기</button></div>${more}</div>`;
   };
   return head('가고 싶은 곳', 'plAdd', '장소 추가') + `<div class="chips" role="group" aria-label="지역">${[['all', '전체'], ['city', '시내'], ['out', '근교']].map(([k, t]) => `<button data-a="area" data-id="${k}" aria-pressed="${k === area}">${t}</button>`).join('')}</div>`
     + `<div class="chips kd" role="group" aria-label="종류">${['all', ...KINDS].map(k => `<button data-a="kind" data-id="${k}" aria-pressed="${k === kind}">${k === 'all' ? '모든 종류' : k}</button>`).join('')}</div>`
@@ -182,10 +227,10 @@ function vBook() {
   <section><h2>백업</h2><div class="card"><button class="full" data-a="bkup">백업 파일 저장</button><button class="full" data-a="rest">백업에서 되살리기</button></div><p class="note">함께 쓰는 내용 전체를 파일로 저장합니다. 되살려도 그 뒤에 새로 적은 것은 지워지지 않습니다. "나만"에 적은 돈은 들어가지 않습니다.</p></section>${DEMO ? '' : '<button class="full out" data-a="invite">단톡방에 보낼 주소 복사</button>'}`;
 }
 /* ---------- 백업 ---------- */
-const TYPES = ['member', 'settings', 'flight', 'hotel', 'car', 'event', 'todo', 'pack', 'my', 'place', 'expense', 'paid', 'fund', 'booking'];
+const TYPES = ['member', 'settings', 'flight', 'hotel', 'car', 'event', 'todo', 'pack', 'my', 'place', 'expense', 'paid', 'fund', 'booking', 'photo'];
 const NUM = ['amount', 'rate', 'at', 'ord', 'day'];
 // 남이 만든 파일이 섞여 들어와도 화면이 깨지지 않게, 앱이 만든 모양만 받는다.
-const okItem = x => x && typeof x === 'object' && /^[\w-]{1,64}$/.test(x.id) && TYPES.includes(x.type) && NUM.every(k => !(k in x) || Number.isFinite(x[k])) && (!['expense', 'paid', 'fund'].includes(x.type) || (x.amount > 0 && x.at > 0)) && (x.type !== 'expense' || Array.isArray(x.share)) && (x.type !== 'fund' || Array.isArray(x.who));
+const okItem = x => x && typeof x === 'object' && /^[\w-]{1,64}$/.test(x.id) && TYPES.includes(x.type) && NUM.every(k => !(k in x) || Number.isFinite(x[k])) && (!['expense', 'paid', 'fund'].includes(x.type) || (x.amount > 0 && x.at > 0)) && (x.type !== 'expense' || Array.isArray(x.share)) && (x.type !== 'fund' || Array.isArray(x.who)) && (x.type !== 'photo' || (typeof x.data === 'string' && x.data.length < 9e5 && JPG.test(x.data)));
 async function backup() {
   const d = kday(Date.now()), name = `fukuoka-backup-${d}.txt`, f = new File([JSON.stringify({ app: 'fukuoka-trip', v: 1, at: Date.now(), items })], name, { type: 'text/plain' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) {
@@ -277,12 +322,13 @@ function poolForm() {
 }
 let F = null;
 function form(o) {
-  F = o; const v = o.val || {};
+  F = o; const v = o.val || {}; PH = o.place ? { old: photos(o.place), del: new Set(), add: [], busy: false } : null;
   $('#dlg').innerHTML = `<form><h2 tabindex="-1" autofocus>${o.title}</h2>${o.fields.map(f => {
     const id = 'f_' + f.k, x = v[f.k] ?? f.def ?? '';
     if (f.t === 'pick' || f.t === 'multi') return `<fieldset data-k="${f.k}"><legend>${f.l}</legend><div class="opts">${f.o.map(([k, t]) => `<label><input type="${f.t === 'multi' ? 'checkbox' : 'radio'}" name="${f.k}" value="${esc(k)}" ${(f.t === 'multi' ? x.includes(k) : String(x) === String(k)) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
+    if (f.t === 'area') return `<label class="fl" for="${id}">${f.l}</label><textarea id="${id}" name="${f.k}" rows="3" maxlength="500" placeholder="${esc(f.p || '')}">${esc(x)}</textarea>`;
     return `<label class="fl" for="${id}">${f.l}</label><input id="${id}" name="${f.k}" type="${f.t === 'number' ? 'text' : f.t || 'text'}" ${f.t === 'number' ? 'inputmode="decimal" data-num' : 'maxlength="300"'} value="${esc(f.t === 'number' ? comma(String(x)) : x)}" placeholder="${esc(f.p || '')}" ${f.r ? 'required' : ''} autocomplete="off" ${f.k === 'amount' ? 'aria-describedby="han"' : ''}>${f.k === 'amount' ? '<p id="han" class="han"></p>' : ''}`;
-  }).join('')}<p class="err" role="alert"></p><button class="yel" type="submit">${o.ok || '저장'}</button>${o.extra ? `<button class="sec" type="button" data-f="extra">${o.extra[0]}</button>` : ''}${o.del ? `<button class="red" type="button" data-f="del">지우기</button>` : ''}<button class="sec" type="button" data-f="x">닫기</button></form>`;
+  }).join('')}${PH ? `<p class="fl">사진 (${PMAX}장까지)</p><div class="phs">${phHtml()}</div>` : ''}<p class="err" role="alert"></p><button class="yel" type="submit">${o.ok || '저장'}</button>${o.extra ? `<button class="sec" type="button" data-f="extra">${o.extra[0]}</button>` : ''}${o.del ? `<button class="red" type="button" data-f="del">지우기</button>` : ''}<button class="sec" type="button" data-f="x">닫기</button></form>`;
   han(); poolForm(); lock(); fit(); $('#dlg').showModal(); $('#dlg').scrollTop = 0;
 }
 /* ---------- 환율 계산 ---------- */
@@ -314,7 +360,7 @@ $('#dlg').addEventListener('keydown', e => {
   if (!$('#dlg .pad') || e.ctrlKey || e.metaKey) return; const k = { Backspace: '⌫', '*': '×', x: '×', '+': '+' }[e.key] || (/^\d$/.test(e.key) ? e.key : '');
   if (k) { e.preventDefault(); convKey(k); }
 });
-const close = () => { $('#dlg').close(); unlock(); F = null; };
+const close = () => { $('#dlg').close(); unlock(); F = PH = null; };
 // 창이 열려 있는 동안 뒤 화면을 그 자리에 고정한다 (아이폰은 overflow만으로 막히지 않는다).
 let lockY = null;
 function lock() { if (lockY !== null) return; lockY = scrollY; Object.assign(document.body.style, { position: 'fixed', top: -lockY + 'px', left: 0, right: 0 }); }
@@ -325,14 +371,15 @@ const vv = window.visualViewport;
 function fit() { if (!vv || vv.scale > 1.01) return; const d = $('#dlg').style; d.setProperty('--vh', vv.height + 'px'); d.setProperty('--kb', Math.max(0, innerHeight - vv.height - vv.offsetTop) + 'px'); }
 vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
 // 창 바깥(어두운 부분)을 끌거나, 스크롤할 것이 없는 창을 끌 때 뒤가 딸려 오지 않게 한다.
-$('#dlg').addEventListener('touchmove', e => { const d = $('#dlg'); if (e.touches.length === 1 && (!e.target.closest('form') || d.scrollHeight <= d.clientHeight + 1) && e.target.type !== 'range') e.preventDefault(); }, { passive: false });
+$('#dlg').addEventListener('touchmove', e => { const d = $('#dlg'); if (e.touches.length === 1 && (!e.target.closest('.view') && (!e.target.closest('form') || d.scrollHeight <= d.clientHeight + 1)) && e.target.type !== 'range') e.preventDefault(); }, { passive: false });
 $('#dlg').addEventListener('submit', e => {
   e.preventDefault(); const d = new FormData(e.target), r = {};
-  for (const f of F.fields) { r[f.k] = f.t === 'multi' ? d.getAll(f.k) : String(d.get(f.k) ?? '').trim(); if (f.k === 'share' && !r.share.length && byPool()) r.share = members().map(m => m.id); if (f.t === 'number') r[f.k] = Number(r[f.k].replace(/,/g, '')); if (f.r && f.t !== 'number' && !r[f.k].length) return bad(f.l + ' 칸을 채워주세요.'); if (f.t === 'number' && !(r[f.k] > 0)) return bad(f.l + ' 칸에 0보다 큰 수를 넣어주세요.'); }
+  for (const f of F.fields) { r[f.k] = f.t === 'multi' ? d.getAll(f.k) : String(d.get(f.k) ?? '').replace(/\r\n/g, '\n').trim(); if (f.k === 'share' && !r.share.length && byPool()) r.share = members().map(m => m.id); if (f.t === 'number') r[f.k] = Number(r[f.k].replace(/,/g, '')); if (f.r && f.t !== 'number' && !r[f.k].length) return bad(f.l + ' 칸을 채워주세요.'); if (f.t === 'number' && !(r[f.k] > 0)) return bad(f.l + ' 칸에 0보다 큰 수를 넣어주세요.'); }
   // 고칠 때는 바뀐 칸만 저장한다. 두 사람이 같은 항목의 다른 칸을 고쳐도 서로 지우지 않는다.
   const s = F.save, v = F.val, txt = x => Array.isArray(x) ? [...x].sort().join() : String(x ?? '');
   if (v?.id) { for (const f of F.fields) if (txt(r[f.k]) === txt(v[f.k] ?? f.def)) delete r[f.k]; }
-  close(); if (!v?.id || Object.keys(r).length) s(r);
+  if (PH?.busy) return bad('사진을 줄이는 중입니다. 잠시 뒤에 저장해 주세요.');
+  const me = PH, place = F.place; close(); if (!v?.id || Object.keys(r).length) s(r); if (me) phSave(me, place);
 });
 const bad = m => { $('#dlg .err').textContent = m; };
 $('#dlg').addEventListener('click', e => {
@@ -347,11 +394,11 @@ const whoF = { k: 'who', l: '담당', t: 'pick', get o() { return [['', '미정'
 const dayF = () => ({ k: 'day', l: '날짜', t: 'pick', def: day ?? 0, o: Array.from({ length: diff(trip.end, trip.start) + 1 }, (_, i) => { const d = dLabel(addDay(trip.start, i)); return [i, `${d.d}일(${d.w})`]; }) });
 const evF = () => [{ k: 'title', l: '할 일이나 장소', r: 1 }, dayF(), { k: 'time', l: '시간', t: 'time' }, { k: 'map', l: '지도에서 찾을 이름', p: '비워두면 지도 버튼이 없습니다' }, { k: 'memo', l: '메모' }];
 const ev = r => 'day' in r ? { ...r, day: Number(r.day) } : r;
-const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'kind', l: '종류', t: 'pick', r: 1, o: KINDS.map(k => [k, k]) }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모' }];
+const plF = [{ k: 'name', l: '이름', r: 1, p: '구글 지도에 나오는 이름' }, { k: 'kind', l: '종류', t: 'pick', r: 1, o: KINDS.map(k => [k, k]) }, { k: 'area', l: '지역', t: 'pick', def: 'city', o: [['city', '시내'], ['out', '근교, 렌트']] }, { k: 'url', l: '링크', p: 'https://' }, { k: 'memo', l: '메모', t: 'area', p: '먹고 싶은 메뉴, 쉬는 날, 예약 여부' }];
 const exF = () => [{ k: 'title', l: '어디에 썼나요', r: 1 }, { k: 'amount', l: '금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'payer', l: '낸 사람', t: 'pick', o: [...mOpt(), ...(of('fund').length || of('expense').some(e => e.payer === 'pool') ? [['pool', '공금']] : [])], r: 1 }, { k: 'share', l: '나눠 낼 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }, ...(of('fund').length || of('expense').some(e => e.back) ? [{ k: 'back', l: '공금에서 돌려받기 (먼저 낸 경우)', t: 'pick', def: '', o: [['', '아니요'], ['1', '네']] }] : []), dateF, { k: 'cat', l: '분류', t: 'pick', def: '식비', o: CATS.map(c => [c, c]) }];
 const fdF = () => [{ k: 'amount', l: '한 사람이 낸 금액', t: 'number' }, { k: 'cur', l: '통화', t: 'pick', def: 'JPY', o: [['JPY', '엔'], ['KRW', '원']] }, { k: 'who', l: '낸 사람', t: 'multi', def: members().map(m => m.id), o: mOpt(), r: 1 }];
 const txtF = [{ k: 'text', l: '내용', r: 1 }];
-const put = p => form({ title: `${esc(p.name)} 일정에 넣기`, fields: [dayF(), { k: 'time', l: '시간 (비워도 됩니다)', t: 'time' }, { k: 'memo', l: '메모' }], val: { memo: p.memo }, ok: '일정에 넣기', save: r => {
+const put = p => form({ title: `${esc(p.name)} 일정에 넣기`, fields: [dayF(), { k: 'time', l: '시간 (비워도 됩니다)', t: 'time' }, { k: 'memo', l: '메모' }], val: { memo: (p.memo || '').split('\n').filter(Boolean).join(', ') }, ok: '일정에 넣기', save: r => {
   const e = ev(r); add({ type: 'event', place: p.id, title: p.name, map: p.name + ' 후쿠오카', ...e }); day = e.day;
   const d = dLabel(addDay(trip.start, e.day)); toast(`${d.d}일(${d.w}) 일정에 넣었습니다.`, ['일정 보기', () => { day = e.day; A.tab('home'); }]);
 } });
@@ -368,8 +415,8 @@ const A = {
   myAdd: () => listAdd('my', '각자 챙길 것 추가'), myChk: id => flip(id, 'chk'), myEdit: id => form({ title: '고치기', fields: txtF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
   evAdd: () => form({ title: '일정 추가', fields: evF(), save: r => { day = Number(r.day); add({ type: 'event', ...ev(r) }); } }),
   evEdit: id => form({ title: '일정 고치기', fields: evF(), val: byId(id), save: r => { if ('day' in r) day = Number(r.day); upd(id, ev(r)); }, del: () => del(id) }),
-  plAdd: () => form({ title: '장소 추가', fields: plF, val: { ...(KINDS.includes(kind) ? { kind } : {}), ...(area !== 'all' ? { area } : {}) }, save: r => add({ type: 'place', ...r, at: Date.now() }) }),
-  plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, val: p, save: r => upd(id, r), del: () => del(id) }); },
+  plAdd: () => { const id = newId(); form({ title: '장소 추가', fields: plF, place: id, val: { ...(KINDS.includes(kind) ? { kind } : {}), ...(area !== 'all' ? { area } : {}) }, save: r => S.restore(key, id, { type: 'place', ...r, at: Date.now() }).catch(fail) }); }, pic: viewer,
+  plEdit: id => { const p = byId(id); form({ title: '장소 고치기', fields: plF, place: id, val: p, save: r => upd(id, r), del: () => del(id, photos(id)) }); },
   plPut: id => put(byId(id)),
   exAdd: v => form({ title: '쓴 돈 적기', fields: exF(), val: v, save: r => { fromConv(v, 'all'); add({ type: 'expense', ...dated(r), rate: rate() }); } }),
   exEdit: id => form({ title: '쓴 돈 고치기', fields: exF(), val: withDate(byId(id)), save: r => upd(id, dated(r)), del: () => del(id) }),
