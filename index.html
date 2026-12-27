@@ -7,16 +7,15 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F5F8">
 <script>
-// 화면 색: 고른 것이 없으면 휴대폰 설정을 따른다. 첫 화면이 번쩍이지 않게 여기서 먼저 정한다.
+// 화면 색: 기본은 밝게, 어둡게를 고른 기기만 어둡다. 첫 화면이 번쩍이지 않게 여기서 먼저 정한다.
 (function () {
-  var q = matchMedia('(prefers-color-scheme: dark)');
   window.applyTheme = function () {
     var m = null; try { m = localStorage.getItem('fk_theme'); } catch (e) {}
-    var d = m ? m === 'dark' : q.matches;
+    var d = m === 'dark';
     document.documentElement.dataset.theme = d ? 'dark' : 'light';
     document.querySelector('meta[name=theme-color]').content = d ? '#0D151C' : '#F2F5F8';
   };
-  applyTheme(); q.addEventListener && q.addEventListener('change', applyTheme);
+  applyTheme();
 })();
 </script>
 <title>후쿠오카 여행</title>
@@ -24,7 +23,7 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body class="in">
 <div id="net" role="status" hidden></div>
@@ -33,7 +32,7 @@
 <nav id="nav" aria-label="메뉴"></nav>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status"></div>
-<script src="config.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="config.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
