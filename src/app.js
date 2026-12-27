@@ -9,7 +9,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const newKey = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function openSeed(k) {
-  const d = unb64((await (await fetch('seed.txt?v=16', { cache: 'no-store' })).text()).trim());
+  const d = unb64((await (await fetch('seed.txt?v=17', { cache: 'no-store' })).text()).trim());
   const key = await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', false, ['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))));
 }
@@ -178,6 +178,7 @@ function vBook() {
   <section><div class="sb h2r"><h2>렌터카</h2><span class="badge ${c.ok ? 'ok' : ''}">${c.ok ? '예약 완료' : '예약 전'}</span></div><div class="card">${[['빌릴 때', c.pick], ['돌려줄 때', c.drop], ['장소', c.place], ['운전자', c.driver], ['차, 업체', c.co], ['메모', c.memo]].filter((x, i) => i < 4 || x[1]).map(([a, b]) => `<div class="rw"><span>${a}</span><b class="${b ? '' : 'no'}">${esc(b || '미정')}</b></div>`).join('')}${c.place ? `<a class="full" target="_blank" rel="noopener" href="${esc(mapUrl(c.place))}">렌터카 장소 지도</a>` : ''}<button class="full" data-a="carEdit">예약 내용 적기</button></div></section>
   ${bk.length ? `<section><h2>다른 예약</h2><div class="card">${bk.map(b => `<button class="ex" data-k="${b.id}" data-a="bkEdit" data-id="${b.id}"><span><b>${esc(b.title)}</b><small>${esc(b.memo || '')}</small></span><b>${esc(b.when || '')}</b></button>`).join('')}</div></section>` : ''}
   <section class="sos"><b>급할 때</b><span>경찰 <a href="tel:110">110</a></span><span>구급차, 화재 <a href="tel:119">119</a></span></section><p class="note">여권 번호와 예약 QR은 올리지 마세요.</p>
+  <section><h2>화면 색</h2><div class="nms th" role="group" aria-label="화면 색">${[['', '자동'], ['light', '밝게'], ['dark', '어둡게']].map(([k, t]) => `<button data-a="theme" data-id="${k}" aria-pressed="${k === (ls.get('theme') || '')}">${t}</button>`).join('')}</div><p class="note">자동은 휴대폰 설정을 따릅니다. 이 휴대폰에만 적용됩니다.</p></section>
   <section><h2>백업</h2><div class="card"><button class="full" data-a="bkup">백업 파일 저장</button><button class="full" data-a="rest">백업에서 되살리기</button></div><p class="note">함께 쓰는 내용 전체를 파일로 저장합니다. 되살려도 그 뒤에 새로 적은 것은 지워지지 않습니다. "나만"에 적은 돈은 들어가지 않습니다.</p></section>${DEMO ? '' : '<button class="full out" data-a="invite">단톡방에 보낼 주소 복사</button>'}`;
 }
 /* ---------- 백업 ---------- */
@@ -404,6 +405,7 @@ const A = {
   carEdit: () => form({ title: '렌터카', fields: [{ k: 'ok', l: '예약', t: 'pick', o: [['', '예약 전'], ['1', '예약 완료']] }, { k: 'pick', l: '빌릴 때', p: '18일 09:00' }, { k: 'drop', l: '돌려줄 때' }, { k: 'place', l: '장소', p: '지점 이름' }, { k: 'driver', l: '운전자' }, { k: 'co', l: '차, 업체' }, { k: 'memo', l: '메모', p: '스터드리스 타이어 요청 등' }], val: byId('car'), save: r => upd('car', r) }),
   bkAdd: () => form({ title: '예약 추가', fields: bkF, save: r => add({ type: 'booking', ...r, at: Date.now() }) }),
   bkEdit: id => form({ title: '예약 고치기', fields: bkF, val: byId(id), save: r => upd(id, r), del: () => del(id) }),
+  theme: k => { ls.set('theme', k || null); window.applyTheme?.(); render(); },
   bkup: backup, rest: restore,
   copy: async () => { try { await navigator.clipboard.writeText(byId('hotel').addr); toast('주소를 복사했습니다.'); } catch { toast('복사하지 못했습니다. 주소를 길게 눌러 복사하세요.'); } },
   invite: async () => { try { await navigator.clipboard.writeText(inviteUrl()); toast('주소를 복사했습니다. 단톡방에만 올려주세요.'); } catch { toast('복사하지 못했습니다. 주소창의 주소를 보내주세요.'); } }

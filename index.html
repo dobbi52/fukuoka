@@ -5,13 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#0B5CAD">
+<meta name="theme-color" content="#F2F5F8">
+<script>
+// 화면 색: 고른 것이 없으면 휴대폰 설정을 따른다. 첫 화면이 번쩍이지 않게 여기서 먼저 정한다.
+(function () {
+  var q = matchMedia('(prefers-color-scheme: dark)');
+  window.applyTheme = function () {
+    var m = null; try { m = localStorage.getItem('fk_theme'); } catch (e) {}
+    var d = m ? m === 'dark' : q.matches;
+    document.documentElement.dataset.theme = d ? 'dark' : 'light';
+    document.querySelector('meta[name=theme-color]').content = d ? '#0D151C' : '#F2F5F8';
+  };
+  applyTheme(); q.addEventListener && q.addEventListener('change', applyTheme);
+})();
+</script>
 <title>후쿠오카 여행</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body class="in">
 <div id="net" role="status" hidden></div>
@@ -20,7 +33,7 @@
 <nav id="nav" aria-label="메뉴"></nav>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status"></div>
-<script src="config.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="config.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
